@@ -421,6 +421,28 @@ final class AppModel: ObservableObject {
         config.savedModels[i].label = label
     }
 
+    // The stock Splash app's stored config, read once per launch: its preferences don't change
+    // while we run, and the Run tab reads this to decide whether to offer the import.
+    private static let stockSplash: StockSplashConfig? = StockSplashConfig.read()
+
+    var stockSplashAvailable: Bool { Self.stockSplash != nil }
+
+    // The merge importStockSplash would do, run without saving — what the confirm sheet lists.
+    func previewStockImport() -> StockImport? {
+        guard let stock = Self.stockSplash else { return nil }
+        return StockImport.apply(stock, to: config)
+    }
+
+    // Merges the stock Splash config over the live one (mapping and its policy:
+    // ConfigImporter.swift) and saves. Returns the applied plan for reporting.
+    @discardableResult
+    func importStockSplash() -> StockImport? {
+        guard let stock = Self.stockSplash else { return nil }
+        let result = StockImport.apply(stock, to: config)
+        config = result.config
+        return result
+    }
+
     // The engine's local-mode refusals, applied before the launch so the message lands in the
     // footer instead of a process that dies in the log: a missing file, and the projector +
     // language-only pair the engine's parser rejects.

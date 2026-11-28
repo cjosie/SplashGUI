@@ -1106,6 +1106,7 @@ func runTests() {
             && m.config.run.sparseKvMemory == "1200M"
             && m.config.run.thinkingTokenBudget == "16384" && m.config.run.verifyRowsAll == true)
 
+    checkStockImport()
     checkLoggingParses()
     checkLoggingStore()
     checkPerformanceLog()
@@ -1113,6 +1114,122 @@ func runTests() {
     checkLoggingE2E()
 
     exit(failures == 0 ? 0 : 1)
+}
+
+// The stock Splash (ai.inco.splash) import: pure merge, no store or defaults involved.
+func checkStockImport() {
+    var stock = StockSplashConfig()
+    stock.model = "mlx-community/Inkling-2-Mini-oQ4e-mtp"
+    stock.launchOptions = [
+        "--port": "8099", "--max-context": "131072", "--max-memory": "40G",
+        "--kv-format": "bf16", "--max-cache-disk": "0", "--language-only": "true",
+        "--decode-share": "0.25", "--host": "0.0.0.0", "--default-reasoning-effort": "high",
+        "--idle-release": "30m", "--persistent-cache": "true", "--thinking-token-budget": "4096",
+        "--verify-rows": "all", "--served-model-name": "ink, inkling", "--announce-served-name": "true",
+        "--ple-memory": "2G", "--expert-memory": "off", "--sparse-kv-memory": "1200M",
+        "--no-webui": "true", "--request-timeout": "5m", "--bogus-from-neverland": "x",
+        "--allowed-host": "MyServer, docker-host", "--allowed-origin": "tauri://localhost",
+        "--max-cache-disk-writes": "200G", "--cache-dir": "/tmp/splash-cache", "--api-key": "sekrit",
+    ]
+    stock.localModels = ["/Models/Qwen3.8-27B-UD-IQ3_XXS.gguf"]
+    stock.efforts = [stock.model: "low"]
+    var base = AppConfig()
+    base.run.modelID = A
+    let r = StockImport.apply(stock, to: base)
+    let c = r.config
+
+    check("import sets the model, port and typed serve fields",
+          c.run.modelID == stock.model && c.run.port == 8099
+            && c.run.maxContext == "131072" && c.run.maxMemory == "40G"
+            && c.run.kvFormat == "bf16" && c.run.maxCacheDisk == "0")
+    check("typed serve values turn Auto off", c.run.auto == false)
+    check("import carries the simple toggles and numbers",
+          c.run.languageOnly && abs(c.run.decodeShare - 0.25) < 0.0001
+            && c.run.lanAccess && c.run.idleRelease == "30m"
+            && c.run.persistentCache && c.run.thinkingTokenBudget == "4096"
+            && c.run.verifyRowsAll && c.run.showWebUI == false)
+    check("effort lands in both places and wins over the Chat's per-model effort",
+          c.run.defaultReasoningEffort == "high" && c.sampling.reasoningEffort == "high")
+    check("served name takes the first name and reports the drop",
+          c.run.servedModelName == "ink" && c.run.announceServedName
+            && r.changes.contains { $0.contains("dropped") })
+    check("memory knobs ride through", c.run.pleMemory == "2G" && c.run.expertMemory == "off"
+          && c.run.sparseKvMemory == "1200M")
+    // The engine-wide network/cache flags the Settings pane now surfaces (schema 9). The list
+    // flag splits on comma/whitespace like stock's items().
+    check("the Settings-pane network/cache flags import",
+          c.run.allowedHosts == ["MyServer", "docker-host"]
+            && c.run.allowedOrigins == ["tauri://localhost"]
+            && c.run.maxCacheDiskWrites == "200G" && c.run.cacheDir == "/tmp/splash-cache",
+          "\(c.run.allowedHosts) \(c.run.allowedOrigins)")
+    check("an api-key option is skipped without echoing the secret",
+          r.skipped.contains { $0.contains("--api-key") } && !r.skipped.joined().contains("sekrit")
+            && c.run.apiKey.isEmpty, r.skipped.joined(separator: " | "))
+    check("local model joins the Saved list with the app's own ID",
+          c.savedModels.contains { $0.id == "local/Qwen3.8-27B-UD:IQ3_XXS" && $0.path == "/Models/Qwen3.8-27B-UD-IQ3_XXS.gguf" },
+          "\(c.savedModels.map(\.id))")
+    check("unmodeled and bogus flags are skipped, not dropped silently",
+          r.skipped.contains { $0.hasPrefix("--request-timeout") }
+            && r.skipped.contains { $0.hasPrefix("--bogus-from-neverland") })
+    check("the imported model got a profile snapshot",
+          c.modelProfiles[stock.model]?.maxContext == "131072"
+            && c.modelProfiles[stock.model]?.sampling.reasoningEffort == "high")
+
+    // Absent flags are the stock app's UNSET, whose engine defaults differ from this app's —
+    // they must leave this app's values alone (port, persistent cache) but say so for port.
+    let bare = StockImport.apply(StockSplashConfig(model: B, launchOptions: [:], localModels: [], efforts: [:]), to: base)
+    check("an absent flag keeps this app's default",
+          bare.config.run.port == RunConfig.defaultPort && bare.config.run.persistentCache == true
+            && bare.config.run.auto == true && bare.config.run.kvFormat == "auto")
+    check("the kept port is reported as not imported",
+          bare.skipped.contains { $0.contains("8000") })
+    check("a bare model import rewrites no profile",
+          bare.config.modelProfiles[B] == nil && bare.config.run.modelID == B)
+
+    // The Chat's per-model effort fills in only when the serve flag said nothing.
+    var chatOnly = StockSplashConfig()
+    chatOnly.model = B
+    chatOnly.efforts = [B: "medium"]
+    let chat = StockImport.apply(chatOnly, to: base)
+    check("the Chat's effort applies when no serve effort is set",
+          chat.config.run.defaultReasoningEffort == "medium"
+            && chat.config.sampling.reasoningEffort == "medium")
+
+    // A path as the selected model: stock's spelling of a local model.
+    var pathModel = StockSplashConfig()
+    pathModel.model = "/Models/my model v2.gguf"
+    let local = StockImport.apply(pathModel, to: base)
+    check("a path model becomes its local/ ID and a Saved entry",
+          local.config.run.modelID == "local/my-model-v2"
+            && local.config.savedModels.contains { $0.id == "local/my-model-v2" && $0.path == "/Models/my model v2.gguf" },
+          local.config.run.modelID)
+
+    // Applying twice stays idempotent for the saved list (a re-import after a Cancel-less pass).
+    let twice = StockImport.apply(stock, to: c)
+    check("re-import does not duplicate saved entries",
+          twice.config.savedModels.count == c.savedModels.count)
+    check("re-import does not duplicate allowed hosts/origins",
+          twice.config.run.allowedHosts == c.run.allowedHosts
+            && twice.config.run.allowedOrigins == c.run.allowedOrigins,
+          "\(twice.config.run.allowedHosts)")
+
+    // A lone --ple-memory (a real stock case) sets a per-model knob and nothing Auto covers.
+    // Since schema 8 the knobs are profile fields, so the import must still snapshot the profile
+    // — and Auto stays on, because no max-context/memory/kv/cache flag was present.
+    var knobOnly = StockSplashConfig()
+    knobOnly.model = A
+    knobOnly.launchOptions = ["--ple-memory": "2G"]
+    let kr = StockImport.apply(knobOnly, to: base)
+    check("a lone --ple-memory snapshots the profile and leaves Auto on",
+          kr.config.modelProfiles[A]?.pleMemory == "2G" && kr.config.run.auto == true,
+          "\(kr.config.modelProfiles[A]?.pleMemory ?? "nil") auto=\(kr.config.run.auto)")
+
+    // read() finds nothing in a defaults suite that never held the app's keys.
+    let fresh = UserDefaults(suiteName: "SplashGUI-stockimport-test-\(UUID().uuidString)")!
+    check("read reports no stock config for a fresh domain", StockSplashConfig.read(from: fresh) == nil)
+    fresh.set("someone/Model:x", forKey: "model")
+    check("read picks up the stock keys once present",
+          StockSplashConfig.read(from: fresh)?.model == "someone/Model:x")
 }
 
 MainActor.assumeIsolated { runTests() }

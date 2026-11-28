@@ -4,12 +4,28 @@ import UniformTypeIdentifiers
 struct RunTab: View {
     @EnvironmentObject var model: AppModel
     @State private var showAddLocal = false
+    @State private var importStatus: String?
 
     var body: some View {
         // The server controls (Start/Stop, port, chips, context slot) live in the custom
         // title bar — see ServerToolbarControls in StatusWidgets.swift + RootView.titleBar.
         SettingsPage {
             SettingsSection("Model & Server") {
+                if model.stockSplashAvailable {
+                    HStack(spacing: 8) {
+                        Button("Import settings from Splash…") { confirmStockImport() }
+                            .help("Brings the model, serve settings and local models you set in the stock Splash app into this app. Splash's own API key lives in the macOS Keychain and is never read here.")
+                        Text("from the stock Splash app")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let importStatus {
+                            Text(importStatus)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                }
                 HStack(alignment: .top, spacing: 28) {
                     modelColumn
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -154,6 +170,26 @@ struct RunTab: View {
         }
     }
 
+    // Preview the stock-Splash import, confirm it in a sheet that lists every change, then
+    // apply. The preview runs the same pure merge the apply uses, so what is listed is exactly
+    // what lands.
+    private func confirmStockImport() {
+        guard let result = model.previewStockImport() else { return }
+        let alert = NSAlert()
+        alert.messageText = "Import settings from Splash?"
+        var body = result.changes.isEmpty ? "Nothing importable was found." : result.changes.joined(separator: "\n")
+        if !result.skipped.isEmpty {
+            body += "\n\nNot imported:\n" + result.skipped.joined(separator: "\n")
+        }
+        body += "\n\nSettings you never changed in Splash keep this app's own defaults. A running server keeps its current arguments until restarted."
+        alert.informativeText = body
+        alert.addButton(withTitle: "Import")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if let applied = model.importStockSplash() {
+            importStatus = "imported \(applied.changes.count) setting\(applied.changes.count == 1 ? "" : "s")"
+        }
+    }
     private func saveCustomToList() {
         let id = model.config.run.modelID
         let repo = id.split(separator: ":").first.map(String.init) ?? id
