@@ -207,6 +207,13 @@ struct ModelProfile: Codable, Equatable {
     // must not carry "qwen27" over to a different model's client configs.
     var servedModelName: String = ""
     var announceServedName: Bool = false
+    // The arch-specific memory knobs and the two serve-wide guards used to be global; they are
+    // per-model now, so a value typed for one model does not ride over to another on a switch.
+    var pleMemory: String = ""
+    var expertMemory: String = ""
+    var sparseKvMemory: String = ""
+    var thinkingTokenBudget: String = ""
+    var verifyRowsAll: Bool = false
 
     // Tolerant decoder (the Codable trap): profiles saved before `auto` existed must decode
     // with it at its default, not throw — a nested failure drops the whole config to factory.
@@ -214,7 +221,9 @@ struct ModelProfile: Codable, Equatable {
 
     init(sampling: SamplingDefaults, auto: Bool, maxContext: String,
          maxMemory: String, kvFormat: String, languageOnly: Bool,
-         servedModelName: String, announceServedName: Bool) {
+         servedModelName: String, announceServedName: Bool,
+         pleMemory: String, expertMemory: String, sparseKvMemory: String,
+         thinkingTokenBudget: String, verifyRowsAll: Bool) {
         self.sampling = sampling
         self.auto = auto
         self.maxContext = maxContext
@@ -223,11 +232,17 @@ struct ModelProfile: Codable, Equatable {
         self.languageOnly = languageOnly
         self.servedModelName = servedModelName
         self.announceServedName = announceServedName
+        self.pleMemory = pleMemory
+        self.expertMemory = expertMemory
+        self.sparseKvMemory = sparseKvMemory
+        self.thinkingTokenBudget = thinkingTokenBudget
+        self.verifyRowsAll = verifyRowsAll
     }
 
     enum CodingKeys: String, CodingKey {
         case sampling, auto, maxContext, maxMemory, kvFormat, languageOnly
         case servedModelName, announceServedName
+        case pleMemory, expertMemory, sparseKvMemory, thinkingTokenBudget, verifyRowsAll
     }
 
     init(from decoder: Decoder) throws {
@@ -241,6 +256,11 @@ struct ModelProfile: Codable, Equatable {
         languageOnly = try c.decodeIfPresent(Bool.self, forKey: .languageOnly) ?? d.languageOnly
         servedModelName = try c.decodeIfPresent(String.self, forKey: .servedModelName) ?? d.servedModelName
         announceServedName = try c.decodeIfPresent(Bool.self, forKey: .announceServedName) ?? d.announceServedName
+        pleMemory = try c.decodeIfPresent(String.self, forKey: .pleMemory) ?? d.pleMemory
+        expertMemory = try c.decodeIfPresent(String.self, forKey: .expertMemory) ?? d.expertMemory
+        sparseKvMemory = try c.decodeIfPresent(String.self, forKey: .sparseKvMemory) ?? d.sparseKvMemory
+        thinkingTokenBudget = try c.decodeIfPresent(String.self, forKey: .thinkingTokenBudget) ?? d.thinkingTokenBudget
+        verifyRowsAll = try c.decodeIfPresent(Bool.self, forKey: .verifyRowsAll) ?? d.verifyRowsAll
     }
 
     // Snapshot of the live settings, for archiving the model you are switching away from.
@@ -250,7 +270,12 @@ struct ModelProfile: Codable, Equatable {
                      maxMemory: config.run.maxMemory, kvFormat: config.run.kvFormat,
                      languageOnly: config.run.languageOnly,
                      servedModelName: config.run.servedModelName,
-                     announceServedName: config.run.announceServedName)
+                     announceServedName: config.run.announceServedName,
+                     pleMemory: config.run.pleMemory,
+                     expertMemory: config.run.expertMemory,
+                     sparseKvMemory: config.run.sparseKvMemory,
+                     thinkingTokenBudget: config.run.thinkingTokenBudget,
+                     verifyRowsAll: config.run.verifyRowsAll)
     }
 }
 
@@ -472,6 +497,11 @@ struct AppConfig: Codable, Equatable {
         run.languageOnly = profile.languageOnly
         run.servedModelName = profile.servedModelName
         run.announceServedName = profile.announceServedName
+        run.pleMemory = profile.pleMemory
+        run.expertMemory = profile.expertMemory
+        run.sparseKvMemory = profile.sparseKvMemory
+        run.thinkingTokenBudget = profile.thinkingTokenBudget
+        run.verifyRowsAll = profile.verifyRowsAll
         run.defaultReasoningEffort = profile.sampling.reasoningEffort
     }
 }
@@ -684,62 +714,88 @@ final class ConfigStore {
         guard let data = try? Data(contentsOf: fileURL) else {
             return AppConfig()
         }
-        if let decoded = try? JSONDecoder().decode(AppConfig.self, from: data) {
-            var cfg = decoded
-            if (cfg.run.schemaVersion ?? 1) < 2 {
-                if cfg.run.kvFormat == "int8" { cfg.run.kvFormat = "bf16" }
-                cfg.run.schemaVersion = 2
+        guard var cfg = try? JSONDecoder().decode(AppConfig.self, from: data) else {
+            return AppConfig()
+        }
+        Self.migrate(&cfg)
+        return cfg
+    }
+
+    // Applies every pending schema migration, oldest first. Static and pure so the harness can
+    // drive it from an in-memory config pinned at any version, without touching config.json.
+    static func migrate(_ cfg: inout AppConfig) {
+        if (cfg.run.schemaVersion ?? 1) < 2 {
+            if cfg.run.kvFormat == "int8" { cfg.run.kvFormat = "bf16" }
+            cfg.run.schemaVersion = 2
+        }
+        if (cfg.run.schemaVersion ?? 1) < 3 {
+            if cfg.run.kvFormat == "bf16" { cfg.run.kvFormat = "auto" }
+            cfg.run.schemaVersion = 3
+        }
+        if (cfg.run.schemaVersion ?? 1) < 4 {
+            // Give the model already selected a profile entry, so its shipped-or-tuned
+            // settings survive the first switch away from it and are editable on disk.
+            let id = cfg.run.modelID
+            if !id.isEmpty && cfg.modelProfiles[id] == nil {
+                cfg.modelProfiles[id] = ModelProfile.snapshot(of: cfg)
             }
-            if (cfg.run.schemaVersion ?? 1) < 3 {
-                if cfg.run.kvFormat == "bf16" { cfg.run.kvFormat = "auto" }
-                cfg.run.schemaVersion = 3
-            }
-            if (cfg.run.schemaVersion ?? 1) < 4 {
-                // Give the model already selected a profile entry, so its shipped-or-tuned
-                // settings survive the first switch away from it and are editable on disk.
+            cfg.run.schemaVersion = 4
+        }
+        if (cfg.run.schemaVersion ?? 1) < 5 {
+            // 1.0 shipped with the SSD tier off. A 64K context costs 2.0 GiB of KV pages
+            // there (33,280 bytes a token) plus a 152 MiB state, so 10 GB holds about
+            // five of them, and the tier only pays for itself if it survives a restart.
+            if cfg.run.maxCacheDisk == "0" { cfg.run.maxCacheDisk = "10G" }
+            cfg.run.schemaVersion = 5
+        }
+        if (cfg.run.schemaVersion ?? 1) < 6 {
+            // The Auto switch: on only when every field it covers was still "auto".
+            // Otherwise off, with the existing values as the typed ones.
+            let allAuto = RunConfig.isAuto(cfg.run.maxContext) && RunConfig.isAuto(cfg.run.maxMemory)
+                && RunConfig.isAuto(cfg.run.kvFormat) && RunConfig.isAuto(cfg.run.maxCacheDisk)
+            cfg.run.auto = allAuto
+            if !allAuto && RunConfig.isAuto(cfg.run.kvFormat) {
+                // The KV picker no longer has an Auto segment — resolve what Auto would
+                // have picked once, so the typed set is complete.
                 let id = cfg.run.modelID
-                if !id.isEmpty && cfg.modelProfiles[id] == nil {
+                let weights = CatalogModel.catalog.first { $0.id == id }?.weightsBytes
+                    ?? MachineInfo.cachedModelSize(id)
+                let p = MachineInfo.autoProfile(modelID: id, languageOnly: cfg.run.languageOnly,
+                                                weightsBytes: weights)
+                cfg.run.kvFormat = p?.kvFormat ?? "bf16"
+            }
+            cfg.run.schemaVersion = 6
+        }
+        if (cfg.run.schemaVersion ?? 1) < 7 {
+            // Prefer a Homebrew-installed engine when one is present: it updates with
+            // `brew upgrade splash` and needs no duplicate download. Only the untouched
+            // default (.pinned) flips; an explicit .latest/.custom choice stays.
+            if cfg.engineMode == .pinned, EngineInstaller.externalEngineVersion() != nil {
+                cfg.engineMode = .homebrew
+            }
+            cfg.run.schemaVersion = 7
+        }
+        if (cfg.run.schemaVersion ?? 1) < 8 {
+            // The PLE/expert/sparse-KV memory knobs, the thinking-token budget and
+            // verify-rows-all used to be global; they are per-model now. Capture the current
+            // model's live values into its profile so a switch away and back preserves them
+            // (mirror the v4 seed). An existing profile keeps its other fields; only these
+            // five are back-filled from the live run config.
+            let id = cfg.run.modelID
+            if !id.isEmpty {
+                if var profile = cfg.modelProfiles[id] {
+                    profile.pleMemory = cfg.run.pleMemory
+                    profile.expertMemory = cfg.run.expertMemory
+                    profile.sparseKvMemory = cfg.run.sparseKvMemory
+                    profile.thinkingTokenBudget = cfg.run.thinkingTokenBudget
+                    profile.verifyRowsAll = cfg.run.verifyRowsAll
+                    cfg.modelProfiles[id] = profile
+                } else {
                     cfg.modelProfiles[id] = ModelProfile.snapshot(of: cfg)
                 }
-                cfg.run.schemaVersion = 4
             }
-            if (cfg.run.schemaVersion ?? 1) < 5 {
-                // 1.0 shipped with the SSD tier off. A 64K context costs 2.0 GiB of KV pages
-                // there (33,280 bytes a token) plus a 152 MiB state, so 10 GB holds about
-                // five of them, and the tier only pays for itself if it survives a restart.
-                if cfg.run.maxCacheDisk == "0" { cfg.run.maxCacheDisk = "10G" }
-                cfg.run.schemaVersion = 5
-            }
-            if (cfg.run.schemaVersion ?? 1) < 6 {
-                // The Auto switch: on only when every field it covers was still "auto".
-                // Otherwise off, with the existing values as the typed ones.
-                let allAuto = RunConfig.isAuto(cfg.run.maxContext) && RunConfig.isAuto(cfg.run.maxMemory)
-                    && RunConfig.isAuto(cfg.run.kvFormat) && RunConfig.isAuto(cfg.run.maxCacheDisk)
-                cfg.run.auto = allAuto
-                if !allAuto && RunConfig.isAuto(cfg.run.kvFormat) {
-                    // The KV picker no longer has an Auto segment — resolve what Auto would
-                    // have picked once, so the typed set is complete.
-                    let id = cfg.run.modelID
-                    let weights = CatalogModel.catalog.first { $0.id == id }?.weightsBytes
-                        ?? MachineInfo.cachedModelSize(id)
-                    let p = MachineInfo.autoProfile(modelID: id, languageOnly: cfg.run.languageOnly,
-                                                    weightsBytes: weights)
-                    cfg.run.kvFormat = p?.kvFormat ?? "bf16"
-                }
-                cfg.run.schemaVersion = 6
-            }
-            if (cfg.run.schemaVersion ?? 1) < 7 {
-                // Prefer a Homebrew-installed engine when one is present: it updates with
-                // `brew upgrade splash` and needs no duplicate download. Only the untouched
-                // default (.pinned) flips; an explicit .latest/.custom choice stays.
-                if cfg.engineMode == .pinned, EngineInstaller.externalEngineVersion() != nil {
-                    cfg.engineMode = .homebrew
-                }
-                cfg.run.schemaVersion = 7
-            }
-            return cfg
+            cfg.run.schemaVersion = 8
         }
-        return AppConfig()
     }
 
     func save(_ config: AppConfig) {

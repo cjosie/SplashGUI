@@ -21,7 +21,7 @@ func runTests() {
     check("old config decodes — typed values survived",
           cfg.run.maxContext == "100K" && cfg.sampling.temperature == 0.23,
           "\(cfg.run.maxContext) / \(cfg.sampling.temperature)")
-    check("schemaVersion migrated to 7", cfg.run.schemaVersion == 7, "\(cfg.run.schemaVersion ?? -1)")
+    check("schemaVersion migrated to 8", cfg.run.schemaVersion == 8, "\(cfg.run.schemaVersion ?? -1)")
     let brew = EngineInstaller.externalEngineVersion()
     check("schema 7 prefers a Homebrew engine when one is installed",
           brew == nil ? cfg.engineMode == .pinned : cfg.engineMode == .homebrew,
@@ -37,6 +37,43 @@ func runTests() {
     check("current model got a seeded profile", cfg.modelProfiles[A] != nil)
     check("seed keeps tuned temp 0.23", cfg.modelProfiles[A]?.sampling.temperature == 0.23)
     check("key keeps the :variant suffix", cfg.modelProfiles.keys.contains { $0.contains(":UD-IQ3_XXS") })
+
+    // v7→v8: the memory knobs, thinking budget and verify-rows-all go per-model. The current
+    // model's live values back-fill into its profile so a switch away and back preserves them.
+    var v7 = AppConfig()
+    v7.run.schemaVersion = 7
+    v7.run.modelID = A
+    v7.run.pleMemory = "2G"
+    v7.run.expertMemory = "16G"
+    v7.run.sparseKvMemory = "1200M"
+    v7.run.thinkingTokenBudget = "16384"
+    v7.run.verifyRowsAll = true
+    ConfigStore.migrate(&v7)
+    check("v7 config migrates to schema 8", v7.run.schemaVersion == 8, "\(v7.run.schemaVersion ?? -1)")
+    check("v8 seeds a profile with the current model's live knobs",
+          v7.modelProfiles[A]?.pleMemory == "2G"
+            && v7.modelProfiles[A]?.expertMemory == "16G"
+            && v7.modelProfiles[A]?.sparseKvMemory == "1200M"
+            && v7.modelProfiles[A]?.thinkingTokenBudget == "16384"
+            && v7.modelProfiles[A]?.verifyRowsAll == true,
+          "\(v7.modelProfiles[A]?.expertMemory ?? "nil")")
+    // v8 back-fill onto an EXISTING profile keeps its other fields, adds the five, and leaves
+    // any other model's profile alone (there is no live value to take for it).
+    var v7b = AppConfig()
+    v7b.run.schemaVersion = 7
+    v7b.run.modelID = A
+    v7b.run.expertMemory = "16G"
+    var aProf = ModelProfile(); aProf.sampling.temperature = 0.31
+    var bProf = ModelProfile(); bProf.expertMemory = "9G"
+    v7b.modelProfiles[A] = aProf
+    v7b.modelProfiles[B] = bProf
+    ConfigStore.migrate(&v7b)
+    check("v8 back-fill keeps existing profile fields and adds the live knob",
+          v7b.modelProfiles[A]?.sampling.temperature == 0.31
+            && v7b.modelProfiles[A]?.expertMemory == "16G",
+          "\(v7b.modelProfiles[A]?.sampling.temperature ?? -1)")
+    check("v8 leaves a non-current model's profile untouched",
+          v7b.modelProfiles[B]?.expertMemory == "9G", "\(v7b.modelProfiles[B]?.expertMemory ?? "nil")")
 
     // B: switching to an untuned model starts it on its CARD — the thinking-mode set both cards
     // publish (1.0 / 0.95 / 20, reasoning left at model default).
@@ -122,7 +159,7 @@ func runTests() {
           "\(reread.modelProfiles[B]?.sampling.temperature ?? -1)")
     check("typed temp 0.55 survives a save", reread.sampling.temperature == 0.55,
           "\(reread.sampling.temperature)")
-    check("schemaVersion stays 7", reread.run.schemaVersion == 7)
+    check("schemaVersion stays 8", reread.run.schemaVersion == 8)
     // startOnLaunch is absent from this v2 fixture — the tolerant decoder must default it
     // false, not throw the whole config back to factory (the Codable missing-key trap).
     check("startOnLaunch defaults false when the key is absent", reread.startOnLaunch == false)
@@ -340,7 +377,7 @@ func runTests() {
             check("all-auto schema 5 migrates to Auto on", migrated.run.auto == true)
             check("all-auto migration leaves KV at auto",
                   migrated.run.kvFormat == "auto", migrated.run.kvFormat)
-            check("all-auto migration lands on schema 7", migrated.run.schemaVersion == 7)
+            check("all-auto migration lands on schema 8", migrated.run.schemaVersion == 8)
         } else {
             check("all-auto schema 5 migrates to Auto on", false, "fixture write failed")
         }
@@ -912,6 +949,31 @@ func runTests() {
           m.config.savedModels.isEmpty && m.config.modelProfiles[S]?.sampling.temperature == 0.11
             && m.modelPickerSelection.wrappedValue == "custom")
     m.selectModelID(A)
+
+    // The memory knobs + thinking budget + verify-rows-all are per-model now: they archive on
+    // switch away and restore on switch back, so a value typed for one model never rides over.
+    // (Run last: every m.config write saves to disk, so this must not precede a reread check.)
+    m.config.modelProfiles[B] = nil          // make B a fresh card model, blank knobs guaranteed
+    m.config.run.pleMemory = "2G"
+    m.config.run.expertMemory = "16G"
+    m.config.run.sparseKvMemory = "1200M"
+    m.config.run.thinkingTokenBudget = "16384"
+    m.config.run.verifyRowsAll = true
+    m.selectModelID(B)
+    check("memory knobs archived with the outgoing profile",
+          m.config.modelProfiles[A]?.expertMemory == "16G"
+            && m.config.modelProfiles[A]?.sparseKvMemory == "1200M"
+            && m.config.modelProfiles[A]?.thinkingTokenBudget == "16384"
+            && m.config.modelProfiles[A]?.verifyRowsAll == true,
+          "\(m.config.modelProfiles[A]?.expertMemory ?? "nil")")
+    check("switching to a card model blanks the per-model knobs",
+          m.config.run.pleMemory.isEmpty && m.config.run.expertMemory.isEmpty
+            && m.config.run.thinkingTokenBudget.isEmpty && m.config.run.verifyRowsAll == false)
+    m.selectModelID(A)
+    check("memory knobs restored with the profile",
+          m.config.run.pleMemory == "2G" && m.config.run.expertMemory == "16G"
+            && m.config.run.sparseKvMemory == "1200M"
+            && m.config.run.thinkingTokenBudget == "16384" && m.config.run.verifyRowsAll == true)
 
     checkLoggingParses()
     checkLoggingStore()
