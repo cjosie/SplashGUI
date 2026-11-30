@@ -549,12 +549,20 @@ struct CatalogModel: Identifiable, Equatable {
     // Auto's KV-per-token and window constants are measured on this arch only; other rows get
     // nil from autoProfile and the engine sizes itself.
     var qwen27BArch: Bool = false
-    // Which arch-specific serve memory knobs this row's model actually has: the PLE n-gram table
-    // and block-sparse KV are Qwen3.8-Flash-Next features; routed experts are the A3B MoE rows.
-    // The Run tab shows a knob only where its row (or the ID heuristics below) says true.
+    // Which arch-specific serve memory knobs this row's model actually has, kept equal to the
+    // engine's arch-derived facts (experts = a MoE layout, held by the A3B / Flash-Next / Flint /
+    // Inkling / Ornith rows; ple_table and sparse_kv = a Flash-Next layout). The harness drift-
+    // guard checks these against `splash families` via `family` below. The Run tab shows a knob
+    // only where its row (or the typed-ID heuristics below) says true.
     var supportsPleMemory: Bool = false
     var supportsExpertMemory: Bool = false
     var supportsSparseKvMemory: Bool = false
+    // The engine's family name for this row (install/families.py FAMILIES). The profile-test
+    // harness runs `splash families` and asserts the three supports* facts above equal the
+    // engine's fact for this family, so they are the engine's truth, not a name guess. Empty for
+    // a stock model with no engine family (Ternary-Bonsai: a rotated-PQ2_0 dense Qwen) — its
+    // facts stay curated here and are exempt from the drift-guard.
+    var family: String = ""
 
     // The knobs that apply to a model ID: the catalog row's flags when the ID is a row, else
     // name heuristics for hand-typed IDs (A3B marks an MoE; Flash-Next marks the PLE table and
@@ -617,58 +625,73 @@ struct CatalogModel: Identifiable, Equatable {
     static let catalog: [CatalogModel] = [
         CatalogModel(id: "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M", label: "Qwen3.6-35B-A3B Q4_K_M",
                      note: "for 36 GB Macs · 24 GB download · Fast all-rounder",
-                     approxBytes: 24_000_000_000, memoryGB: 36, supportsExpertMemory: true),
+                     approxBytes: 24_000_000_000, memoryGB: 36, supportsExpertMemory: true,
+                     family: "Qwen3.6-35B-A3B"),
         CatalogModel(id: "mlx-community/Qwen3.6-35B-A3B-4bit", label: "Qwen3.6-35B-A3B MLX 4-bit",
                      note: "for 36 GB Macs · 21 GB download · Fast all-rounder",
-                     approxBytes: 21_000_000_000, memoryGB: 36, supportsExpertMemory: true),
+                     approxBytes: 21_000_000_000, memoryGB: 36, supportsExpertMemory: true,
+                     family: "Qwen3.6-35B-A3B"),
         CatalogModel(id: "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q2_K_XL", label: "Qwen3.6-35B-A3B Q2_K_XL",
                      note: "for 24 GB Macs · 14 GB download · Fast all-rounder",
-                     approxBytes: 14_000_000_000, memoryGB: 24, supportsExpertMemory: true),
+                     approxBytes: 14_000_000_000, memoryGB: 24, supportsExpertMemory: true,
+                     family: "Qwen3.6-35B-A3B"),
         CatalogModel(id: "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", label: "Qwen3.8-27B Q4_K_M",
                      note: "for 36 GB Macs · 21 GB download · Strongest at this size, slower",
-                     approxBytes: 21_000_000_000, memoryGB: 36, qwen27BArch: true),
+                     approxBytes: 21_000_000_000, memoryGB: 36, qwen27BArch: true,
+                     family: "Qwen3.8-27B"),
         CatalogModel(id: "mlx-community/Qwen3.8-27B-4bit", label: "Qwen3.8-27B MLX 4-bit",
                      note: "for 36 GB Macs · 20 GB download · Strongest at this size, slower",
-                     approxBytes: 20_000_000_000, memoryGB: 36, qwen27BArch: true),
+                     approxBytes: 20_000_000_000, memoryGB: 36, qwen27BArch: true,
+                     family: "Qwen3.8-27B"),
         CatalogModel(id: "unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS", label: "Qwen3.8-27B IQ3_XXS",
                      note: "for 24 GB Macs · 16 GB download · Strongest at this size, slower",
                      approxBytes: 16_000_000_000, memoryGB: 24, revision: "4ca720788d1e01f1bff70c033e0d0028fd02e502",
                      targetFile: "Qwen3.8-27B-UD-IQ3_XXS.gguf",
                      sha256: "c0b7c3038681ed2e3040456c1dd45f9858b6c2290bed172c70388a94874f3eee",
-                     qwen27BArch: true),
+                     qwen27BArch: true, family: "Qwen3.8-27B"),
         CatalogModel(id: "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_S", label: "Qwen3.8-Flash-Next IQ3_S",
                      note: "for 96 GB Macs · 86 GB download · Most capable",
                      approxBytes: 86_000_000_000, memoryGB: 96,
-                     supportsPleMemory: true, supportsSparseKvMemory: true),
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
+                     family: "Qwen3.8-Flash-Next"),
         CatalogModel(id: "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Q2_0", label: "Qwen3.8-Flash-Next Q2_0",
                      note: "for 64 GB Macs · 69 GB download · Most capable",
                      approxBytes: 69_000_000_000, memoryGB: 64,
-                     supportsPleMemory: true, supportsSparseKvMemory: true),
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
+                     family: "Qwen3.8-Flash-Next"),
         CatalogModel(id: "mlx-community/Qwen3.8-Flash-Next-4bit", label: "Qwen3.8-Flash-Next MLX 4-bit",
                      note: "for 96 GB Macs · 113 GB download · Most capable",
                      approxBytes: 113_000_000_000, memoryGB: 96,
-                     supportsPleMemory: true, supportsSparseKvMemory: true),
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
+                     family: "Qwen3.8-Flash-Next"),
         CatalogModel(id: "unsloth/flint-GGUF:UD-Q4_K_XL", label: "Flint Q4_K_XL",
                      note: "for 48 GB Macs · 26 GB download · Text only",
-                     approxBytes: 26_000_000_000, memoryGB: 48),
+                     approxBytes: 26_000_000_000, memoryGB: 48, supportsExpertMemory: true,
+                     family: "Flint"),
         CatalogModel(id: "mlx-community/flint-mixed-3-4bit", label: "Flint MLX 3-4bit",
                      note: "for 36 GB Macs · 18 GB download · Text only",
-                     approxBytes: 18_000_000_000, memoryGB: 36),
+                     approxBytes: 18_000_000_000, memoryGB: 36, supportsExpertMemory: true,
+                     family: "Flint"),
         CatalogModel(id: "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M", label: "Inkling-2-Mini Q4_K_M",
                      note: "for 36 GB Macs · 18 GB download · Agentic all-rounder",
-                     approxBytes: 18_000_000_000, memoryGB: 36),
+                     approxBytes: 18_000_000_000, memoryGB: 36, supportsExpertMemory: true,
+                     family: "Inkling-2-Mini"),
         CatalogModel(id: "mlx-community/Inkling-2-Mini-4bit", label: "Inkling-2-Mini MLX 4-bit",
                      note: "for 36 GB Macs · 18 GB download · Agentic all-rounder",
-                     approxBytes: 18_000_000_000, memoryGB: 36),
+                     approxBytes: 18_000_000_000, memoryGB: 36, supportsExpertMemory: true,
+                     family: "Inkling-2-Mini"),
         CatalogModel(id: "unsloth/Inkling-2-Mini-GGUF:UD-IQ3_XXS", label: "Inkling-2-Mini IQ3_XXS",
                      note: "for 24 GB Macs · 13 GB download · Agentic all-rounder",
-                     approxBytes: 13_000_000_000, memoryGB: 24),
+                     approxBytes: 13_000_000_000, memoryGB: 24, supportsExpertMemory: true,
+                     family: "Inkling-2-Mini"),
         CatalogModel(id: "unsloth/Ornith-1.5-122B-GGUF:UD-Q4_K_XL", label: "Ornith-1.5-122B Q4_K_XL",
                      note: "for 128 GB Macs · 82 GB download · Largest model",
-                     approxBytes: 82_000_000_000, memoryGB: 128),
+                     approxBytes: 82_000_000_000, memoryGB: 128, supportsExpertMemory: true,
+                     family: "Qwen3.5-122B-A10B"),
         CatalogModel(id: "ornith-ai/Ornith-1.5-122B-MLX-4bit", label: "Ornith-1.5-122B MLX 4-bit",
                      note: "for 128 GB Macs · 71 GB download · Largest model",
-                     approxBytes: 71_000_000_000, memoryGB: 128),
+                     approxBytes: 71_000_000_000, memoryGB: 128, supportsExpertMemory: true,
+                     family: "Qwen3.5-122B-A10B"),
         CatalogModel(id: "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0", label: "Bonsai 2 27B (PQ2_0)",
                      note: "for 24 GB Macs · 12 GB download · Smallest download",
                      approxBytes: 12_000_000_000, memoryGB: 24, revision: "b072e1d3b35a0a630cece372c2127528e0994386",

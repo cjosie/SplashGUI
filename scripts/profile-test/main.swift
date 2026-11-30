@@ -303,8 +303,8 @@ func runTests() {
     check("knobs dropped for a dense 27B row",
           !denseKept.ple && !denseKept.expert && !denseKept.sparseKv)
     let fnKept = knobsKept(flashNextID)
-    check("Flash-Next keeps PLE and sparse-KV, drops experts",
-          fnKept.ple && fnKept.sparseKv && !fnKept.expert)
+    check("Flash-Next keeps PLE, sparse-KV and experts",
+          fnKept.ple && fnKept.sparseKv && fnKept.expert)
     let moeKept = knobsKept(moeID)
     check("MoE keeps experts, drops PLE and sparse-KV",
           moeKept.expert && !moeKept.ple && !moeKept.sparseKv)
@@ -784,6 +784,36 @@ func runTests() {
         }
         check("catalog MEMORY figures match the engine's suggested list",
               memoryDrift.isEmpty, memoryDrift.joined(separator: "; "))
+        // The catalog's memory-knob facts must equal the engine's arch-derived familyFacts, so
+        // they are the engine's truth and not a name guess. Runs `splash families` on the
+        // installed engine — the same source the launcher's needs="experts" gate reads.
+        let engineBin = EngineInstaller.currentLink.appendingPathComponent("engine/splash")
+        let famProc = Process()
+        famProc.executableURL = engineBin
+        famProc.arguments = ["families"]
+        let famPipe = Pipe()
+        famProc.standardOutput = famPipe
+        famProc.standardError = FileHandle.nullDevice
+        var famFacts: [String: [String: Any]] = [:]
+        do {
+            try famProc.run()
+            let famData = famPipe.fileHandleForReading.readDataToEndOfFile()
+            famProc.waitUntilExit()
+            famFacts = (try? JSONSerialization.jsonObject(with: famData) as? [String: [String: Any]]) ?? [:]
+        } catch {}
+        check("catalog knows the engine's families it claims",
+              CatalogModel.catalog.filter { !$0.family.isEmpty && famFacts[$0.family] == nil }.isEmpty,
+              CatalogModel.catalog.compactMap { !$0.family.isEmpty && famFacts[$0.family] == nil ? $0.family : nil }.sorted().joined(separator: ", "))
+        let knobDrift = CatalogModel.catalog.filter { $0.id != "custom" && !$0.family.isEmpty }.compactMap { entry -> String? in
+            guard let f = famFacts[entry.family] else { return nil }   // family-absent caught above
+            var bad: [String] = []
+            if entry.supportsExpertMemory != (f["experts"] as? Bool ?? false) { bad.append("expert") }
+            if entry.supportsPleMemory != (f["ple_table"] as? Bool ?? false) { bad.append("ple") }
+            if entry.supportsSparseKvMemory != (f["sparse_kv"] as? Bool ?? false) { bad.append("sparseKv") }
+            return bad.isEmpty ? nil : "\(entry.id): \(bad.joined(separator: ",")) != engine \(entry.family)"
+        }
+        check("catalog memory-knob facts match the engine's families report",
+              knobDrift.isEmpty, knobDrift.joined(separator: "; "))
     } else {
         check("catalog matches the installed engine's suggested list", true, "no engine installed, skipped")
     }
@@ -796,15 +826,15 @@ func runTests() {
     check("Auto sizing still covers the 27B arch",
           MachineInfo.autoProfile(modelID: A, languageOnly: false, weightsBytes: 10_000_000_000) != nil)
 
-    // The memory-knob support flags follow the archs: the Flash-Next row tunes PLE and
-    // sparse-KV, the three A3B rows tune experts, the rest tune nothing.
+    // The memory-knob support flags follow the archs: Flash-Next tunes PLE, sparse-KV and
+    // experts; the A3B/Flint/Inkling/Ornith rows tune experts; the 27B and Bonsai rows tune nothing.
     let fnK = CatalogModel.memoryKnobs(forID: flashNextID)
     let moeK = CatalogModel.memoryKnobs(forID: moeID)
     let mlxK = CatalogModel.memoryKnobs(forID: "mlx-community/Qwen3.6-35B-A3B-4bit")
     let q2K = CatalogModel.memoryKnobs(forID: "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q2_K_XL")
     let denseK = CatalogModel.memoryKnobs(forID: A)
     check("catalog rows carry their memory-knob support",
-          fnK.ple && fnK.sparseKv && !fnK.expert
+          fnK.ple && fnK.sparseKv && fnK.expert
             && moeK.expert && !moeK.ple && !moeK.sparseKv
             && mlxK.expert && q2K.expert
             && !denseK.ple && !denseK.expert && !denseK.sparseKv)
