@@ -309,11 +309,13 @@ func runTests() {
     check("MoE keeps experts, drops PLE and sparse-KV",
           moeKept.expert && !moeKept.ple && !moeKept.sparseKv)
     let customFN = knobsKept("someone/MyQwen3.8-Flash-Next-Quant:Q4")
-    check("hand-typed Flash-Next ID keeps its knobs by name",
-          customFN.ple && customFN.sparseKv && !customFN.expert)
     let customNone = knobsKept("someone/Custom-Model:x")
-    check("unknown custom ID gets no knobs",
-          !customNone.ple && !customNone.expert && !customNone.sparseKv)
+    // A typed ID not yet on disk has an unknown arch (no model.json, not a catalog row), so every
+    // knob is offered and kept — the engine ignores the ones the model lacks. The old name
+    // heuristic is gone: it mis-tagged re-quants, which is the whole reason for the engine path.
+    check("a typed ID not yet on disk shows every knob (arch unknown until installed)",
+          customFN.ple && customFN.expert && customFN.sparseKv
+            && customNone.ple && customNone.expert && customNone.sparseKv)
 
     // I: the Auto switch resolves the four covered fields at launch.
     let prof = AutoProfile(maxMemoryBytes: 40_000_000_000, contextTokens: 131_072, kvFormat: "int8")
@@ -838,6 +840,25 @@ func runTests() {
             && moeK.expert && !moeK.ple && !moeK.sparseKv
             && mlxK.expert && q2K.expert
             && !denseK.ple && !denseK.expert && !denseK.sparseKv)
+
+    // Phase 2 (typed / re-quant path): an installed model resolves its knobs from the family its
+    // assembly recorded in model.json, mapped through the engine facts — this is how a differently-
+    // named re-quant is classified. Skips with a PASS when the model is not on disk (a test machine
+    // may not have it cached).
+    func installedKnobs(_ id: String) -> (family: String?, expert: Bool?) {
+        guard EngineFacts.installedFamily(forModelID: id) != nil else { return (nil, nil) }
+        return (EngineFacts.installedFamily(forModelID: id), CatalogModel.memoryKnobs(forID: id).expert)
+    }
+    let denseInstalled = installedKnobs(A)
+    check("installed dense model: family from model.json, no expert knob",
+          denseInstalled.family == nil ? true
+            : (denseInstalled.family == "Qwen3.8-27B" && denseInstalled.expert == false),
+          denseInstalled.family ?? "not installed, skipped")
+    let moeInstalled = installedKnobs("mlx-community/Qwen3.6-35B-A3B-4bit")
+    check("installed MoE model: family from model.json, expert knob on",
+          moeInstalled.family == nil ? true
+            : (moeInstalled.family == "Qwen3.6-35B-A3B" && moeInstalled.expert == true),
+          moeInstalled.family ?? "not installed, skipped")
 
     // O: local models + the saved custom list.
     // The Codable trap on the list, the engine's argv rules for --model-dir/--mmproj/

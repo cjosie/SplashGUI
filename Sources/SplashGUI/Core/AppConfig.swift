@@ -564,16 +564,21 @@ struct CatalogModel: Identifiable, Equatable {
     // facts stay curated here and are exempt from the drift-guard.
     var family: String = ""
 
-    // The knobs that apply to a model ID: the catalog row's flags when the ID is a row, else
-    // name heuristics for hand-typed IDs (A3B marks an MoE; Flash-Next marks the PLE table and
-    // the block-sparse KV). An ID matching neither gets no knobs.
+    // The knobs that apply to a model ID, resolved from the engine's arch truth (EngineFacts):
+    // the installed model's recorded family, else this catalog row's family. A typed model not yet
+    // on disk has an unknown arch, so all knobs are offered — --expert-memory and friends are inert
+    // for a model that lacks them, so a wrong knob degrades quietly until the model is installed
+    // and its family is known. No engine installed: catalog rows fall back to their curated facts
+    // (harness-asserted equal to the engine's), and an unknown typed ID still shows all knobs.
     static func memoryKnobs(forID id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool) {
-        if let e = catalog.first(where: { $0.id == id }) {
-            return (e.supportsPleMemory, e.supportsExpertMemory, e.supportsSparseKvMemory)
+        let facts = EngineFacts.families()
+        if let family = EngineFacts.installedFamily(forModelID: id), let knobs = facts[family] {
+            return knobs
         }
-        let lower = id.lowercased()
-        let flashNext = lower.contains("flash-next")
-        return (flashNext, lower.contains("a3b"), flashNext)
+        if let e = catalog.first(where: { $0.id == id }) {
+            return facts[e.family] ?? (e.supportsPleMemory, e.supportsExpertMemory, e.supportsSparseKvMemory)
+        }
+        return (true, true, true)
     }
 
     // Every level Splash's API accepts. A model's supportedEfforts filters this list.

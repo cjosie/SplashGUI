@@ -1,0 +1,62 @@
+import Foundation
+
+// The engine's arch-derived truth about which serve memory knobs a model has. The engine reads a
+// model's layout from its own bytes (familyFacts: experts = a SparseMoe layout, from the GGUF
+// header's routed-expert count), so a re-quant named anything is classified by what it is, not what
+// it is called. We resolve a model to its engine family — the installed assembly's recorded family,
+// else the catalog row's curated family — and map that family through `splash families`.
+//
+// All callers run on the main actor (the Run tab, the launch path in AppModel); the families map is
+// cached per engine version because shelling the engine on every view render would be wasteful.
+enum EngineFacts {
+    typealias Knobs = (ple: Bool, expert: Bool, sparseKv: Bool)
+
+    private static let fm = FileManager.default
+
+    // ~/Library/Application Support/Splash/models — the engine's model assemblies, shared with the
+    // installed app (the PACKAGED MODELS root in the engine's install/paths.py). Each model is a
+    // symlink <owner>/<repo>[:variant] to an assembly holding a model.json that records its family.
+    private static var modelsDir: URL {
+        (fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser)
+            .appendingPathComponent("Splash/models", isDirectory: true)
+    }
+
+    private static var familiesCache: (key: String, facts: [String: Knobs])?
+
+    // family -> knobs, from `splash families` on the resolved engine. Cached per engine version;
+    // empty when no engine is installed to shell, in which case callers fall back to the catalog.
+    static func families() -> [String: Knobs] {
+        let key = EngineInstaller.currentReleaseVersion() ?? "?"
+        if let familiesCache, familiesCache.key == key { return familiesCache.facts }
+        let facts = loadFamilies()
+        familiesCache = (key, facts)
+        return facts
+    }
+
+    private static func loadFamilies() -> [String: Knobs] {
+        let bin = EngineInstaller.currentLink.appendingPathComponent("engine/splash").path
+        guard let out = try? Macmon.runCapturing(bin, ["families"], timeout: 10),
+              let data = out.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]]
+        else { return [:] }
+        var result: [String: Knobs] = [:]
+        for (family, f) in obj {
+            result[family] = (ple: f["ple_table"] as? Bool ?? false,
+                              expert: f["experts"] as? Bool ?? false,
+                              sparseKv: f["sparse_kv"] as? Bool ?? false)
+        }
+        return result
+    }
+
+    // The family an installed model's assembly recorded in its model.json, or nil when the model is
+    // not on disk (a typed ID entered but not yet downloaded) or the record cannot be read.
+    static func installedFamily(forModelID id: String) -> String? {
+        guard !id.isEmpty else { return nil }
+        let record = URL(fileURLWithPath: id, relativeTo: modelsDir).appendingPathComponent("model.json")
+        guard let data = try? Data(contentsOf: record),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return obj["family"] as? String
+    }
+}
