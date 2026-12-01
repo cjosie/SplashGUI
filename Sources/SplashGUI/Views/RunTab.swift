@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 struct RunTab: View {
     @EnvironmentObject var model: AppModel
     @State private var showAddLocal = false
-    @State private var clearStatus: String?
 
     var body: some View {
         // The server controls (Start/Stop, port, chips, context slot) live in the custom
@@ -16,57 +15,6 @@ struct RunTab: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     serverColumn
                         .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-
-            SettingsSection("Engine") {
-                Toggle("Start server on app launch", isOn: $model.config.startOnLaunch)
-                    .help("Launch SplashGUI and it serves the saved model on the saved port, no click needed. A server already on the port is adopted instead of double-launched; engine updates (per the source setting below) install first. Closing the window leaves the server running; quitting stops it.")
-                HStack(spacing: 6) {
-                    Text("Engine source")
-                        .fixedSize(horizontal: true, vertical: false)
-                    Picker("Engine source", selection: $model.config.engineMode) {
-                        Text("This build's pin (\(EngineInstaller.defaultPin.version))").tag(EngineMode.pinned)
-                        Text(model.homebrewEngineVersion.map { "Homebrew install (\($0))" }
-                             ?? "Homebrew install (not found)").tag(EngineMode.homebrew)
-                        Text("Always latest release").tag(EngineMode.latest)
-                        Text("Custom pin").tag(EngineMode.custom)
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    Spacer()
-                }
-                .help("Pinned: always run the engine version this SplashGUI was released and tested with; bumping it takes a new app build. A Homebrew-installed engine at or above that version is used instead of downloading a copy. Homebrew: use the engine `brew install splash` put on this Mac, whatever version it is — `brew upgrade splash` updates it and no copy is downloaded. Latest: before every start, check GitHub's newest Splash release and install it (checksum verified against the release's own .sha256); if GitHub can't be reached the installed engine stays. Homebrew is not consulted here. Custom: install the exact build named by the three fields below.")
-                switch model.config.engineMode {
-                case .pinned:
-                    Toggle("Check for engine update on start", isOn: $model.config.checkEngineUpdate)
-                        .help("On: each start installs the engine this SplashGUI build pins if a different one is installed. Off: only download if no engine is installed yet.")
-                case .homebrew:
-                    Text("Uses the engine Homebrew installed at /opt/homebrew/opt/splash, whatever version it is; `brew upgrade splash` updates it. No download. If Homebrew's copy is missing, the pinned engine is used.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                case .latest:
-                    Text("Checks GitHub on every start; a newer release downloads before the server launches. Unreachable GitHub keeps the installed engine. Homebrew installs are not consulted.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                case .custom:
-                    // No disclosure wrapper: the picker already hides these unless Custom is
-                    // picked, so a second fold on top is just one more click.
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledField("Engine version", $model.config.engineVersionOverride, width: 150)
-                        LabeledField("Engine URL", $model.config.engineURLOverride, width: 360)
-                        LabeledField("SHA-256", $model.config.engineSHA256Override, width: 360)
-                        Text("All three are required; they override the published pin entirely.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                HStack {
-                    Text("Installed engine")
-                    Spacer()
-                    Text(installedEngineText)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -134,22 +82,8 @@ struct RunTab: View {
             LabeledField("Max memory", autoAwareText($model.config.run.maxMemory, model.autoMemoryText), width: 120)
                 .disabled(model.config.run.auto)
                 .help("Cap on Metal allocations, e.g. 28G. Lower it to leave room for other GPU work. With Auto on, the app uses this Mac's GPU memory ceiling: \(MachineInfo.gb(MachineInfo.metalMaxWorkingSet)) here, of \(MachineInfo.gb(MachineInfo.physicalRAM)) physical RAM (recommendedMaxWorkingSetSize).")
-            LabeledField("SSD cache", autoAwareText($model.config.run.maxCacheDisk, model.autoCacheText), width: 120)
-                .disabled(model.config.run.auto)
-                .help("SSD cache for KV pages and GDN states, e.g. 16G; 0 turns it off. With Auto on, the engine sizes it: a quarter of the volume's free space, up to 32G. A 64K context costs 2.0 GiB of pages here plus a 152 MiB state. The cache does not raise the context limit. Free disk on this volume: \(MachineInfo.gb(MachineInfo.freeDisk)).")
-            HStack(spacing: 12) {
-                Toggle("Keep SSD cache across restarts", isOn: $model.config.run.persistentCache)
-                    .help("Write the SSD tier to ~/Library/Caches/Splash/prefix-cache instead of a temporary directory, so a project you come back to restores its prefix rather than prefilling it again. Needs an SSD cache above 0.")
-                Button("Clear SSD cache…") { confirmClearCache() }
-                    .disabled(model.phase == .ready || model.phase == .starting)
-                    .help("Deletes the persistent SSD cache at ~/Library/Caches/Splash/prefix-cache — cached KV pages and GDN states, rebuilt on the next run. Stop the server first: the engine holds the cache open.")
-                if let clearStatus {
-                    Text(clearStatus)
-                        .font(.caption2)
-                        .foregroundStyle(clearStatus.hasPrefix("Could not") ? .red : .secondary)
-                }
-                Spacer()
-            }
+            // The SSD cache (size, persistence, write limit, folder) lives in the Settings pane
+            // now; Auto still sizes it and the Settings field greys with Auto.
             HStack(spacing: 6) {
                 Text("KV cache")
                     .lineLimit(1)
@@ -217,24 +151,6 @@ struct RunTab: View {
                     .help("Serve a GGUF file or model directory already on this Mac — no Hugging Face download.")
                 Spacer()
             }
-        }
-    }
-
-    private func confirmClearCache() {
-        let size = SSDCache.usage().total
-        let alert = NSAlert()
-        alert.messageText = "Clear the SSD cache?"
-        alert.informativeText = size > 0
-            ? "This deletes \(MachineInfo.gb(size)) of cached KV pages and GDN states at ~/Library/Caches/Splash/prefix-cache. The next run re-prefills from scratch."
-            : "The persistent cache at ~/Library/Caches/Splash/prefix-cache is already empty."
-        alert.addButton(withTitle: "Clear")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do {
-            try SSDCache.clear()
-            clearStatus = "SSD cache cleared (\(MachineInfo.gb(size)))"
-        } catch {
-            clearStatus = "Could not clear the SSD cache: \(error.localizedDescription)"
         }
     }
 
@@ -377,7 +293,7 @@ struct RunTab: View {
                 Spacer()
             }
             Toggle("Serve on LAN", isOn: $model.config.run.lanAccess)
-                .help("Let other machines on your network connect: the server binds every network interface instead of this Mac only. Restart to apply. The API has no key — anyone on the network can use the model and the chat page. macOS may ask you to allow incoming connections for the Splash engine. This Mac keeps connecting over 127.0.0.1 either way.")
+                .help("Let other machines on your network connect: the server binds every network interface instead of this Mac only. Restart to apply. Without an API key (Settings), anyone on the network can use the model and the chat page. macOS may ask you to allow incoming connections for the Splash engine. This Mac keeps connecting over 127.0.0.1 either way.")
             if model.config.run.lanAccess {
                 HStack(spacing: 6) {
                     Text("Other machines connect to")
@@ -393,11 +309,6 @@ struct RunTab: View {
             Toggle("Serve offline (skip Hub check)", isOn: $model.config.run.offline)
                 .help("Start without contacting Hugging Face: the model loads straight from the local cache. Use it on a plane or when the Hub is unreachable; a model that has never been downloaded cannot start this way. Restart to apply.")
         }
-    }
-
-    private var installedEngineText: String {
-        let version = model.engineVersion ?? "not installed"
-        return EngineInstaller.currentIsExternal ? "\(version) · Homebrew" : version
     }
 
     private func openWebChat() {
@@ -464,11 +375,15 @@ struct RunTab: View {
 
 struct LabeledField: View {
     let title: String
+    // The field's placeholder. Defaults to the title; pass a short hint (e.g. "e.g. 100G") when
+    // the title is too long to fit the field's width.
+    var prompt: String
     @Binding var text: String
     var width: CGFloat
 
-    init(_ title: String, _ text: Binding<String>, width: CGFloat) {
+    init(_ title: String, _ text: Binding<String>, width: CGFloat, prompt: String? = nil) {
         self.title = title
+        self.prompt = prompt ?? title
         self._text = text
         self.width = width
     }
@@ -478,7 +393,7 @@ struct LabeledField: View {
             Text(title)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-            TextField(title, text: $text)
+            TextField(prompt, text: $text)
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .frame(width: width)

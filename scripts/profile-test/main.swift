@@ -21,7 +21,7 @@ func runTests() {
     check("old config decodes — typed values survived",
           cfg.run.maxContext == "100K" && cfg.sampling.temperature == 0.23,
           "\(cfg.run.maxContext) / \(cfg.sampling.temperature)")
-    check("schemaVersion migrated to 8", cfg.run.schemaVersion == 8, "\(cfg.run.schemaVersion ?? -1)")
+    check("schemaVersion migrated to 9", cfg.run.schemaVersion == 9, "\(cfg.run.schemaVersion ?? -1)")
     let brew = EngineInstaller.externalEngineVersion()
     check("schema 7 prefers a Homebrew engine when one is installed",
           brew == nil ? cfg.engineMode == .pinned : cfg.engineMode == .homebrew,
@@ -49,7 +49,7 @@ func runTests() {
     v7.run.thinkingTokenBudget = "16384"
     v7.run.verifyRowsAll = true
     ConfigStore.migrate(&v7)
-    check("v7 config migrates to schema 8", v7.run.schemaVersion == 8, "\(v7.run.schemaVersion ?? -1)")
+    check("v7 config migrates through to schema 9", v7.run.schemaVersion == 9, "\(v7.run.schemaVersion ?? -1)")
     check("v8 seeds a profile with the current model's live knobs",
           v7.modelProfiles[A]?.pleMemory == "2G"
             && v7.modelProfiles[A]?.expertMemory == "16G"
@@ -74,6 +74,18 @@ func runTests() {
           "\(v7b.modelProfiles[A]?.sampling.temperature ?? -1)")
     check("v8 leaves a non-current model's profile untouched",
           v7b.modelProfiles[B]?.expertMemory == "9G", "\(v7b.modelProfiles[B]?.expertMemory ?? "nil")")
+
+    // v8→v9: the Settings pane's engine-wide network/cache flags. All additive with empty
+    // defaults, so the step is a version bump and must not rewrite anything already set.
+    var v8 = AppConfig()
+    v8.run.schemaVersion = 8
+    v8.run.modelID = A
+    v8.run.allowedHosts = ["host.docker.internal"]
+    v8.run.apiKey = "s3cret"
+    ConfigStore.migrate(&v8)
+    check("v8 config migrates to schema 9", v8.run.schemaVersion == 9, "\(v8.run.schemaVersion ?? -1)")
+    check("v8→v9 preserves already-set additive fields", v8.run.allowedHosts == ["host.docker.internal"]
+          && v8.run.apiKey == "s3cret", v8.run.allowedHosts.joined(separator: ","))
 
     // B: switching to an untuned model starts it on its CARD — the thinking-mode set both cards
     // publish (1.0 / 0.95 / 20, reasoning left at model default).
@@ -159,7 +171,7 @@ func runTests() {
           "\(reread.modelProfiles[B]?.sampling.temperature ?? -1)")
     check("typed temp 0.55 survives a save", reread.sampling.temperature == 0.55,
           "\(reread.sampling.temperature)")
-    check("schemaVersion stays 8", reread.run.schemaVersion == 8)
+    check("schemaVersion stays 9", reread.run.schemaVersion == 9)
     // startOnLaunch is absent from this v2 fixture — the tolerant decoder must default it
     // false, not throw the whole config back to factory (the Codable missing-key trap).
     check("startOnLaunch defaults false when the key is absent", reread.startOnLaunch == false)
@@ -204,6 +216,74 @@ func runTests() {
           } == true, lanHostArgs.joined(separator: " "))
     check("no --allowed-host when none is passed",
           !SplashServer.buildArguments(for: lan).contains("--allowed-host"))
+
+    // F2b: the Settings pane's engine-wide network/cache flags. Repeatable allowed-origin; the
+    // write limit and cache dir each gated by the engine's own constraint; and the API key never
+    // reaching argv (it goes to the child environment in launch(), not here).
+    var net = RunConfig()
+    net.allowedOrigins = ["tauri://localhost", "", "app://local"]
+    let netArgs = SplashServer.buildArguments(for: net)
+    check("allowed-origin is repeatable and drops empties",
+          netArgs.reduce(into: 0) { if $1 == "--allowed-origin" { $0 += 1 } } == 2
+            && netArgs.contains("tauri://localhost") && netArgs.contains("app://local"),
+          netArgs.joined(separator: " "))
+    var wr = RunConfig()
+    wr.maxCacheDisk = "10G"
+    wr.maxCacheDiskWrites = "200G"
+    wr.cacheDir = "/tmp/splash-cache"
+    wr.persistentCache = true
+    let wrArgs = SplashServer.buildArguments(for: wr)
+    check("write limit reaches the engine when the cache is on",
+          flagValue(wrArgs, "--max-cache-disk-writes") == "200G", wrArgs.joined(separator: " "))
+    check("cache dir reaches the engine with persistence on",
+          flagValue(wrArgs, "--cache-dir") == "/tmp/splash-cache")
+    wr.maxCacheDisk = "0"
+    check("write limit withheld when the cache is off",
+          !SplashServer.buildArguments(for: wr).contains("--max-cache-disk-writes"))
+    wr.maxCacheDisk = "10G"
+    wr.persistentCache = false
+    check("cache dir withheld without persistence",
+          !SplashServer.buildArguments(for: wr).contains("--cache-dir"))
+    var key = RunConfig()
+    key.apiKey = "s3cret"
+    check("api key never appears in argv (secret → env)",
+          !SplashServer.buildArguments(for: key).contains("--api-key")
+            && !SplashServer.buildArguments(for: key).contains("s3cret"),
+          SplashServer.buildArguments(for: key).joined(separator: " "))
+    // Defaults keep every new flag off the command line.
+    let netDefaults = SplashServer.buildArguments(for: RunConfig())
+    check("new network/cache flags stay off the command line by default",
+          !netDefaults.contains("--allowed-origin") && !netDefaults.contains("--max-cache-disk-writes")
+            && !netDefaults.contains("--cache-dir"), netDefaults.joined(separator: " "))
+    // A config written before these fields existed decodes them defaulted — not the whole config
+    // to factory (the Codable missing-key trap).
+    let preSettings = #"{"run":{"port":8123,"modelID":"someone/Model:x"}}"#
+    if let psd = preSettings.data(using: .utf8),
+       let pscfg = try? JSONDecoder().decode(AppConfig.self, from: psd) {
+        check("new engine-wide fields absent decode defaulted without losing the config",
+              pscfg.run.allowedHosts.isEmpty && pscfg.run.allowedOrigins.isEmpty
+                && pscfg.run.apiKey.isEmpty && pscfg.run.maxCacheDiskWrites.isEmpty
+                && pscfg.run.cacheDir.isEmpty && pscfg.run.port == 8123
+                && pscfg.run.modelID == "someone/Model:x")
+    } else {
+        check("new engine-wide fields absent decode defaulted without losing the config", false, "decoder threw")
+    }
+    var sround = AppConfig()
+    sround.run.allowedHosts = ["host.docker.internal", "mymac.local"]
+    sround.run.allowedOrigins = ["tauri://localhost"]
+    sround.run.apiKey = "abc123"
+    sround.run.maxCacheDiskWrites = "200G"
+    sround.run.cacheDir = "/tmp/c"
+    if let sd = try? JSONEncoder().encode(sround),
+       let sback = try? JSONDecoder().decode(AppConfig.self, from: sd) {
+        check("new engine-wide fields round-trip through a save",
+              sback.run.allowedHosts == ["host.docker.internal", "mymac.local"]
+                && sback.run.allowedOrigins == ["tauri://localhost"]
+                && sback.run.apiKey == "abc123" && sback.run.maxCacheDiskWrites == "200G"
+                && sback.run.cacheDir == "/tmp/c")
+    } else {
+        check("new engine-wide fields round-trip through a save", false, "encode/decode threw")
+    }
     let noLan = #"{"run":{"port":8123,"modelID":"someone/Model:x"}}"#
     if let nd = noLan.data(using: .utf8),
        let ncfg = try? JSONDecoder().decode(AppConfig.self, from: nd) {
@@ -379,7 +459,7 @@ func runTests() {
             check("all-auto schema 5 migrates to Auto on", migrated.run.auto == true)
             check("all-auto migration leaves KV at auto",
                   migrated.run.kvFormat == "auto", migrated.run.kvFormat)
-            check("all-auto migration lands on schema 8", migrated.run.schemaVersion == 8)
+            check("all-auto migration lands on schema 9", migrated.run.schemaVersion == 9)
         } else {
             check("all-auto schema 5 migrates to Auto on", false, "fixture write failed")
         }

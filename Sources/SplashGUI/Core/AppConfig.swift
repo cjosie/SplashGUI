@@ -47,6 +47,28 @@ struct RunConfig: Codable, Equatable {
     var pleMemory: String = ""
     var expertMemory: String = ""
     var sparseKvMemory: String = ""
+    // Engine-wide network and cache options (GLOBAL, not per-model — the opposite of the memory
+    // knobs above). They describe the server, not a model, so they stay in RunConfig and never
+    // ride into a ModelProfile. Each surfaces a 1.7.4 serve flag the app did not pass before.
+    // Extra HTTP Host names to accept (repeatable --allowed-host), beyond the LAN address the
+    // app auto-adds when Serve on LAN is on. Fixes the Docker case: add host.docker.internal so a
+    // container can reach the endpoint by that name. Empty entries are dropped at launch.
+    var allowedHosts: [String] = []
+    // Origins allowed to call the API from a browser/webview (repeatable --allowed-origin),
+    // e.g. tauri://localhost or "*". Empty entries are dropped at launch.
+    var allowedOrigins: [String] = []
+    // A shared secret the engine requires as a bearer token / x-api-key. SECRET: it reaches the
+    // engine only through the SPLASH_API_KEY environment variable, never on its command line
+    // (argv is world-readable via `ps`). Empty means no key is required (the engine default).
+    var apiKey: String = ""
+    // The most the SSD cache writes in a day (e.g. 200G); once spent it keeps to memory until it
+    // refills. Blank leaves the engine default (0, no limit). The engine refuses it with the cache
+    // off, so buildArguments passes it only when a cache quota is in effect.
+    var maxCacheDiskWrites: String = ""
+    // Where --persistent-cache keeps its files. Blank leaves the engine default
+    // (~/Library/Caches/Splash/prefix-cache). The engine refuses it without persistence, so
+    // buildArguments passes it only when persistentCache is on.
+    var cacheDir: String = ""
     var schemaVersion: Int? = 6
 
     // The memberwise initializer goes away with any custom initializer; defaults below back missing keys.
@@ -60,6 +82,7 @@ struct RunConfig: Codable, Equatable {
         case languageOnly, decodeShare, showWebUI, lanAccess, defaultReasoningEffort
         case idleRelease, persistentCache, offline, thinkingTokenBudget, verifyRowsAll
         case servedModelName, announceServedName, pleMemory, expertMemory, sparseKvMemory
+        case allowedHosts, allowedOrigins, apiKey, maxCacheDiskWrites, cacheDir
         case schemaVersion
     }
 
@@ -90,6 +113,12 @@ struct RunConfig: Codable, Equatable {
         pleMemory = try c.decodeIfPresent(String.self, forKey: .pleMemory) ?? d.pleMemory
         expertMemory = try c.decodeIfPresent(String.self, forKey: .expertMemory) ?? d.expertMemory
         sparseKvMemory = try c.decodeIfPresent(String.self, forKey: .sparseKvMemory) ?? d.sparseKvMemory
+        allowedHosts = try c.decodeIfPresent([String].self, forKey: .allowedHosts) ?? d.allowedHosts
+        allowedOrigins = try c.decodeIfPresent([String].self, forKey: .allowedOrigins) ?? d.allowedOrigins
+        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? d.apiKey
+        maxCacheDiskWrites = try c.decodeIfPresent(String.self, forKey: .maxCacheDiskWrites)
+            ?? d.maxCacheDiskWrites
+        cacheDir = try c.decodeIfPresent(String.self, forKey: .cacheDir) ?? d.cacheDir
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? d.schemaVersion
     }
 
@@ -823,6 +852,13 @@ final class ConfigStore {
                 }
             }
             cfg.run.schemaVersion = 8
+        }
+        if (cfg.run.schemaVersion ?? 1) < 9 {
+            // The Settings pane surfaces engine-wide network/cache flags (allowed-hosts list,
+            // allowed-origins, api-key, max-cache-disk-writes, cache-dir). All are additive with
+            // empty defaults that the tolerant decoder already back-fills, so no value needs
+            // rewriting — this step only records that a ≥9 build has seen the config.
+            cfg.run.schemaVersion = 9
         }
     }
 

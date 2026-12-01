@@ -45,6 +45,13 @@ struct SplashGUIApp: App {
         .defaultSize(width: 1240, height: 720)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)
+
+        // Engine-wide / session settings off the Run tab (see AppSettingsView). macOS wires ⌘,
+        // into the app menu automatically; the title-bar gear opens the same scene.
+        Settings {
+            AppSettingsView()
+                .environmentObject(model)
+        }
     }
 }
 

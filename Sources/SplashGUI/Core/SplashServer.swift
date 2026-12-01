@@ -127,6 +127,10 @@ final class SplashServer {
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
         env["TERM"] = "dumb"
+        // The API key is a secret: the engine's own option reads SPLASH_API_KEY from its
+        // environment as its default (serve_options.py), so it never has to ride on argv where
+        // `ps` would expose it. Empty leaves the engine's no-key default.
+        if !config.apiKey.isEmpty { env["SPLASH_API_KEY"] = config.apiKey }
         p.environment = env
 
         let outPipe = Pipe()
@@ -262,6 +266,21 @@ final class SplashServer {
         if !config.pleMemory.isEmpty { args += ["--ple-memory", config.pleMemory] }
         if !config.expertMemory.isEmpty { args += ["--expert-memory", config.expertMemory] }
         if !config.sparseKvMemory.isEmpty { args += ["--sparse-kv-memory", config.sparseKvMemory] }
+        // Engine-wide network/cache flags surfaced by the Settings pane. apiKey is deliberately
+        // absent here — it goes to the child environment in launch(), never on argv.
+        // --allowed-origin is repeatable, like --allowed-host; empty entries are dropped.
+        for origin in config.allowedOrigins where !origin.isEmpty {
+            args += ["--allowed-origin", origin]
+        }
+        // The engine refuses a write limit with the SSD tier off (--max-cache-disk 0), so pass it
+        // only when a quota is actually in effect. "auto" is a quota, so it rides with Auto on.
+        if !config.maxCacheDiskWrites.isEmpty, config.maxCacheDisk.lowercased() != "0" {
+            args += ["--max-cache-disk-writes", config.maxCacheDiskWrites]
+        }
+        // The engine refuses a custom cache dir without persistence, so it follows the toggle.
+        if !config.cacheDir.isEmpty, config.persistentCache {
+            args += ["--cache-dir", config.cacheDir]
+        }
         return args
     }
 }

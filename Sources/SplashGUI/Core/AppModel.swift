@@ -732,9 +732,14 @@ final class AppModel: ObservableObject {
                 let plan = Self.frontingPlan(enabled: self.config.loggingEnabled,
                                              adopted: false, pickedInternalPort: picked)
                 // The engine's Host allow-list is its bind address plus loopback; a LAN client
-                // reaches this Mac by its LAN address, so name that address explicitly.
-                let lanHosts = self.config.run.lanAccess
-                    ? [MachineInfo.lanIPv4Address].compactMap { $0 } : []
+                // reaches this Mac by its LAN address, so name that address explicitly when LAN
+                // serving is on. The user's own allowed-hosts list (Settings pane) always rides —
+                // it is how a Docker container reaches the endpoint via host.docker.internal.
+                // Deduped so a hand-added LAN address is not passed twice.
+                var lanHosts: [String] = []
+                if self.config.run.lanAccess, let ip = MachineInfo.lanIPv4Address { lanHosts.append(ip) }
+                for host in self.config.run.allowedHosts.map({ $0.trimmingCharacters(in: .whitespaces) })
+                where !host.isEmpty && !lanHosts.contains(host) { lanHosts.append(host) }
                 if plan.front, let internalPort = plan.enginePort {
                     run.port = internalPort
                     // The proxy is the only LAN-facing listener; keep the engine on loopback.
