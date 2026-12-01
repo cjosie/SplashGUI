@@ -226,6 +226,12 @@ final class AppModel: ObservableObject {
     }
     private var client: SplashClient { SplashClient(port: frontedEnginePort ?? config.run.port) }
     private var pollTask: Task<Void, Never>?
+    // The in-flight start Task, tracked so stop() can cancel it (M5): an untracked Task
+    // could resume after Stop and launch the engine + watchdog anyway.
+    private var startTask: Task<Void, Never>?
+    // Bumped by stop() and by every start(): a start Task that resumes after either sees a
+    // stale generation and bails before it can launch.
+    private var startGeneration = 0
     private var pollTick = 0
     private var hfCacheCountdown = 0
     private var logTimer: Timer?
@@ -627,6 +633,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // M5 guard, run after every suspension point in the start Task: false once stop() has
+    // cancelled it (or a newer start bumped the generation) — the Task bails before it can
+    // launch. `Task.isCancelled` is read from inside the start Task, so it names that Task.
+    private func startStillValid(_ gen: Int) -> Bool {
+        guard !Task.isCancelled, gen == startGeneration else {
+            server.note("- start cancelled before launch")
+            return false
+        }
+        return true
+    }
+
     // A start that never launched: the footer carries the message until the next Start, and the
     // log tail gets a line in SplashServer's note style, so the failure survives in both places.
     private func startBlocked(_ message: String) {
@@ -694,8 +711,11 @@ final class AppModel: ObservableObject {
             startBlocked(blocked)
             return
         }
-        Task {
+        startGeneration += 1
+        let gen = startGeneration
+        startTask = Task {
             let probe = await client.probePort()
+            guard startStillValid(gen) else { return }
             if probe.open {
                 let pidPart = probe.pid.map { " (pid \($0))" } ?? ""
                 self.startBlocked("Port \(self.config.run.port) is taken\(pidPart) by \(probe.detail ?? "unknown process"). Stop it or change the port.")
@@ -707,6 +727,7 @@ final class AppModel: ObservableObject {
             // (enginePlan).
             var resolved: EnginePin?
             if case .latest = self.config.engineMode { resolved = await EngineResolver.latest() }
+            guard startStillValid(gen) else { return }
             let externalVersion = EngineInstaller.externalEngineVersion()
             let (ensure, override, external) = Self.enginePlan(
                 mode: self.config.engineMode, customOverride: self.config.enginePinOverride(),
@@ -740,6 +761,7 @@ final class AppModel: ObservableObject {
                     return
                 }
             }
+            guard startStillValid(gen) else { return }
             self.phase = .starting
             self.lastContextUsedTokens = nil
             self.lastContextUsedFraction = nil
@@ -770,6 +792,7 @@ final class AppModel: ObservableObject {
                 } else if self.config.loggingEnabled, picked == nil {
                     self.server.note("- session logging: no free internal port near \(self.config.run.port); serving directly")
                 }
+                guard startStillValid(gen) else { return }
                 try self.server.launch(config: run,
                                        revision: self.catalogEntry?.revision,
                                        local: local.map {
@@ -805,6 +828,9 @@ final class AppModel: ObservableObject {
     }
 
     func stop() {
+        startTask?.cancel()
+        startTask = nil
+        startGeneration += 1
         pollTask?.cancel()
         pollTask = nil
         hardware.pollDriven = false   // no poll → the macmon stream self-drives the history

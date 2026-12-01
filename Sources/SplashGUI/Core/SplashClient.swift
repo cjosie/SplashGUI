@@ -142,10 +142,16 @@ final class SplashClient {
 
     init(port: Int) { self.port = port }
 
-    private var baseURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
+    // A hand-edited out-of-range port (70000, -1) makes URL(string:) fail; the old
+    // force-unwrap on baseURL crashed the app at launch via the adopt probe. nil here is
+    // the "not ready" state every call site already tolerates (false/nil catch-alls).
+    private func endpoint(_ path: String) -> URL? {
+        guard (1...65535).contains(port) else { return nil }
+        return URL(string: "http://127.0.0.1:\(port)\(path)")
+    }
 
     func ready() async -> Bool {
-        guard let url = URL(string: "\(baseURL)/ready") else { return false }
+        guard let url = endpoint("/ready") else { return false }
         let req = URLRequest(url: url, timeoutInterval: 3)
         do {
             let (_, resp) = try await URLSession.shared.data(for: req)
@@ -157,7 +163,7 @@ final class SplashClient {
     }
 
     func fetchStatus() async -> StatusSnapshot? {
-        guard let url = URL(string: "\(baseURL)/status") else { return nil }
+        guard let url = endpoint("/status") else { return nil }
         let req = URLRequest(url: url, timeoutInterval: 5)
         do {
             let (data, _) = try await URLSession.shared.data(for: req)
@@ -169,7 +175,7 @@ final class SplashClient {
     }
 
     func fetchMetric(_ name: String) async -> Double? {
-        guard let url = URL(string: "\(baseURL)/metrics") else { return nil }
+        guard let url = endpoint("/metrics") else { return nil }
         let req = URLRequest(url: url, timeoutInterval: 5)
         do {
             let (data, _) = try await URLSession.shared.data(for: req)
@@ -196,7 +202,7 @@ final class SplashClient {
             let running = kill(Int32(pid), 0) == 0
             if running { return (true, pid, "a Splash server for \(model)") }
         }
-        guard let url = URL(string: "\(baseURL)/health") else { return (false, nil, nil) }
+        guard let url = endpoint("/health") else { return (false, nil, nil) }
         let req = URLRequest(url: url, timeoutInterval: 2)
         do {
             let (_, resp) = try await URLSession.shared.data(for: req)

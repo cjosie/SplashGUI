@@ -25,6 +25,10 @@ final class SplashServer {
     private let log = LogRing()
     private var killTimer: Timer?
     private var logFile: FileHandle?
+    // The --shutdown-timeout the launched server was given: the SIGKILL fallback in stop()
+    // must clear the engine's own drain of that length, and launch() is the only config
+    // the server sees.
+    private var launchShutdownTimeout: String = ""
 
     static let logFileURL = AppPaths.dataDir.appendingPathComponent("server.log")
 
@@ -86,6 +90,34 @@ final class SplashServer {
 
     var isRunning: Bool { process?.isRunning ?? false }
 
+    // The SIGTERM→SIGKILL fallback interval, derived from the user's --shutdown-timeout so
+    // the drain the engine was told to honor is never cut short by the app's watchdog.
+    // +2 s margin over the drain; floored at the old fixed 8 s so default configs (engine
+    // default 5 s drain) keep today's behaviour.
+    static func killTimerInterval(shutdownTimeout: String) -> TimeInterval {
+        let grace = parseDurationSeconds(shutdownTimeout) ?? 5.0  // engine DEFAULT_SHUTDOWN_TIMEOUT
+        return max(8.0, grace + 2.0)
+    }
+
+    // Mirror of the engine's _duration_seconds (serve_options.py): seconds, or a number with
+    // an s/m/h suffix; nil unless positive and finite. "0"/"off" are the engine's zero-drain
+    // spellings (parse_shutdown_timeout).
+    static func parseDurationSeconds(_ text: String) -> Double? {
+        let t = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !t.isEmpty else { return nil }
+        if t == "0" || t == "off" { return 0 }
+        let units: [Character: Double] = ["s": 1, "m": 60, "h": 3600]
+        let seconds: Double
+        if let last = t.last, let unit = units[last] {
+            guard let n = Double(String(t.dropLast())) else { return nil }
+            seconds = n * unit
+        } else {
+            guard let n = Double(t) else { return nil }
+            seconds = n
+        }
+        return seconds.isFinite && seconds > 0 ? seconds : nil
+    }
+
     struct LaunchTarget {
         let executable: String
         let prefixArgs: [String]
@@ -119,6 +151,9 @@ final class SplashServer {
         guard let target = Self.resolveLaunch() else {
             throw ServerError.missingExecutable
         }
+        // Remember the drain the engine will honor on SIGTERM; stop()'s SIGKILL fallback
+        // derives its interval from it.
+        launchShutdownTimeout = config.shutdownTimeout
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: target.executable)
@@ -156,12 +191,18 @@ final class SplashServer {
         }
 
         p.terminationHandler = { [weak self] proc in
-            self?.process = nil
-            self?.killTimer?.invalidate()
-            self?.killTimer = nil
-            self?.log.append("- exited (\(proc.terminationReason), status \(proc.terminationStatus))")
-            try? self?.logFile?.close()
-            self?.logFile = nil
+            // Process.terminationHandler fires on an arbitrary dispatch queue; hop the body
+            // to the main queue — the only queue this class's state is touched on (timers on
+            // RunLoop.main, AppModel callers are @MainActor) — so `process`, `killTimer` and
+            // `logFile` never mutate off-main.
+            DispatchQueue.main.async {
+                self?.process = nil
+                self?.killTimer?.invalidate()
+                self?.killTimer = nil
+                self?.log.append("- exited (\(proc.terminationReason), status \(proc.terminationStatus))")
+                try? self?.logFile?.close()
+                self?.logFile = nil
+            }
         }
 
         try p.run()
@@ -176,7 +217,12 @@ final class SplashServer {
         let pid = p.processIdentifier
         kill(pid, SIGTERM)
         log.append("- SIGTERM sent (pid \(pid))")
-        let t = Timer(timeInterval: 8.0, repeats: false) { [weak self] _ in
+        // The engine drains in-flight requests for its --shutdown-timeout (up to 15 s,
+        // serve_options.py MAX_SHUTDOWN_TIMEOUT) before it exits on SIGTERM — the watchdog
+        // must land after that drain or the app's own timer truncates it. Derived from the
+        // launched config; floored at the old fixed 8 s inside killTimerInterval.
+        let t = Timer(timeInterval: Self.killTimerInterval(shutdownTimeout: launchShutdownTimeout),
+                      repeats: false) { [weak self] _ in
             guard let self else { return }
             self.killTimer = nil
             if self.process?.isRunning == true {
@@ -235,11 +281,13 @@ final class SplashServer {
         if !config.maxCacheDisk.isEmpty, config.maxCacheDisk.lowercased() != "auto" {
             args += ["--max-cache-disk", config.maxCacheDisk]
         }
-        // The tier's files only outlive the process with this. The engine refuses it without a
-        // quota, so it follows the storage cache setting.
-        if config.persistentCache, !config.maxCacheDisk.isEmpty, config.maxCacheDisk.lowercased() != "0" {
-            args += ["--persistent-cache"]
-        }
+        // The tier's files only outlive the process with this. The engine refuses the flag
+        // ONLY when the quota is explicitly 0 (serve_options.py:1041, check_serve_arguments:
+        // `if args.persistent_cache and args.max_cache_disk == 0`); a blank quota means
+        // "auto" — a valid quota — so the toggle alone decides, minus the explicit off.
+        // --cache-dir follows this same effective state (see below).
+        let cachePersistence = config.persistentCache && config.maxCacheDisk.lowercased() != "0"
+        if cachePersistence { args += ["--persistent-cache"] }
         // How long the engine keeps its memory wired without a request. "auto" leaves the
         // engine's own 10m, which costs a weight restore and a slower first prefill.
         if !config.idleRelease.isEmpty, config.idleRelease.lowercased() != "auto" {
@@ -274,8 +322,10 @@ final class SplashServer {
         if !config.maxCacheDiskWrites.isEmpty, config.maxCacheDisk.lowercased() != "0" {
             args += ["--max-cache-disk-writes", config.maxCacheDiskWrites]
         }
-        // The engine refuses a custom cache dir without persistence, so it follows the toggle.
-        if !config.cacheDir.isEmpty, config.persistentCache {
+        // The engine refuses a custom cache dir without --persistent-cache
+        // (serve_options.py:1049), so it follows the effective persistence state above —
+        // it must never ride when the tier is off.
+        if !config.cacheDir.isEmpty, cachePersistence {
             args += ["--cache-dir", config.cacheDir]
         }
         // ── Schema-10 full-exposure flags. Model-shape ones first; the launch path already

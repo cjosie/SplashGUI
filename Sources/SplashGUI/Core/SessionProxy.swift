@@ -142,6 +142,20 @@ nonisolated final class SSEReassembler {
     private(set) var sawDone = false
     private(set) var sawUnknown = false
 
+    // Generous bound on the reassembled text/reasoning so a runaway stream can't grow them
+    // without limit; past it we stop appending (the record keeps the prefix it already has).
+    private let cap: Int
+    init(cap: Int = 8 * 1024 * 1024) { self.cap = cap }
+
+    private func appendText(_ s: String) {
+        guard text.count < cap else { return }
+        if text.count + s.count > cap { text += s.prefix(cap - text.count) } else { text += s }
+    }
+    private func appendReasoning(_ s: String) {
+        guard reasoning.count < cap else { return }
+        if reasoning.count + s.count > cap { reasoning += s.prefix(cap - reasoning.count) } else { reasoning += s }
+    }
+
     func feed(_ data: Data) {
         lineBuf += String(decoding: data, as: UTF8.self)
         while let nl = lineBuf.firstIndex(of: "\n") {
@@ -172,8 +186,8 @@ nonisolated final class SSEReassembler {
         guard let choices = obj["choices"] as? [[String: Any]], let c = choices.first else { return }
         if let fr = c["finish_reason"] as? String { finishReason = fr }
         guard let delta = c["delta"] as? [String: Any] else { return }
-        if let t = delta["content"] as? String { text += t }
-        if let r = (delta["reasoning_content"] ?? delta["reasoning"]) as? String { reasoning += r }
+        if let t = delta["content"] as? String { appendText(t) }
+        if let r = (delta["reasoning_content"] ?? delta["reasoning"]) as? String { appendReasoning(r) }
         if let tcs = delta["tool_calls"] as? [[String: Any]] {
             for tc in tcs {
                 let idx = (tc["index"] as? Int) ?? 0
@@ -193,9 +207,9 @@ nonisolated final class SSEReassembler {
     private func applyResponsesEvent(_ type: String, _ obj: [String: Any]) {
         switch type {
         case "response.output_text.delta":
-            if let d = obj["delta"] as? String { text += d }
+            if let d = obj["delta"] as? String { appendText(d) }
         case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
-            if let d = obj["delta"] as? String { reasoning += d }
+            if let d = obj["delta"] as? String { appendReasoning(d) }
         case "response.function_call_arguments.delta":
             let key = (obj["item_id"] as? String) ?? "resp-\(toolOrder.count)"
             var entry = toolCalls[key] ?? SessionRecord.ToolCall()
@@ -320,10 +334,15 @@ final class SessionProxy: @unchecked Sendable {
     private let internalPort: Int
     private let listener: NWListener
     private let queue = DispatchQueue(label: "splashgui.sessionproxy")
+    private static let queueKey = DispatchSpecificKey<Bool>()
     private var flows: [ObjectIdentifier: Flow] = [:]
+    // Queue-isolated: stop() sets it on the proxy queue; accept (also on the queue) checks it
+    // so an accept that races stop() tears down instead of registering a live pipe.
+    private var stopped = false
     // The policy is mutable so the Logging tab's "Also record LAN clients" toggle takes effect
-    // on the next request, not the next Start. Guarded because the UI writes it on the main
-    // thread while the proxy queue reads it.
+    // on the next request, not the next Start — including on an already-open keep-alive
+    // connection, because each request re-reads the CURRENT policy (Flow.policyProvider).
+    // Guarded because the UI writes it on the main thread while the proxy queue reads it.
     private let policyLock = NSLock()
     private var storedPolicy: Policy
     private var policy: Policy {
@@ -338,9 +357,13 @@ final class SessionProxy: @unchecked Sendable {
         self.internalPort = internalPort
         self.storedPolicy = policy
         self.log = log
-        guard let port = NWEndpoint.Port(rawValue: UInt16(publicPort)) else {
+        // Range-check BEFORE the UInt16() conversion, which would trap on a negative or >65535
+        // port instead of letting the guard throw.
+        guard (0...65535).contains(publicPort),
+              let port = NWEndpoint.Port(rawValue: UInt16(publicPort)) else {
             throw InstallError.preflight("Logging proxy port \(publicPort) is out of range.")
         }
+        queue.setSpecific(key: Self.queueKey, value: true)
         let params = NWParameters.tcp
         // The port rides in requiredLocalEndpoint; passing it to NWListener(using:on:)
         // as well throws EINVAL (two sources of truth for the bind).
@@ -357,6 +380,20 @@ final class SessionProxy: @unchecked Sendable {
 
     func stop() {
         listener.cancel()
+        // flows is only mutated on the proxy queue. stop() comes from the @MainActor AppModel
+        // (and the harness, on main) — never from the proxy queue — so the sync hop can't
+        // deadlock; the specific-key check makes a hypothetical same-queue call a direct call
+        // instead of a queue.sync into itself.
+        if DispatchQueue.getSpecific(key: Self.queueKey) != nil {
+            teardownFlows()
+        } else {
+            queue.sync { self.teardownFlows() }
+        }
+    }
+
+    // Queue-isolated: mark stopped and tear every flow down. Runs on the proxy queue.
+    private func teardownFlows() {
+        stopped = true
         for f in flows.values { f.teardown() }
         flows.removeAll()
     }
@@ -367,14 +404,21 @@ final class SessionProxy: @unchecked Sendable {
     }
 
     private func accept(_ client: NWConnection) {
+        // Runs on the proxy queue. If stop() already ran, an accept that raced it must tear
+        // down instead of registering a live pipe that would outlive the proxy.
+        guard !stopped else { client.cancel(); return }
         // `endpoint` is the peer for a listener-accepted connection; `currentPath` is the
         // authoritative source once the path exists. Unknown shapes count as remote, so a
         // LAN client is never recorded by accident when the toggle is off.
         let peer = client.currentPath?.remoteEndpoint ?? client.endpoint
         let loopback = Self.isLoopbackEndpoint(peer)
         let upstream = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(internalPort))!, using: .tcp)
+        // The flow reads the CURRENT policy per request (keep-alive liveness); the accept-time
+        // value is only the fallback if the proxy is already gone.
+        let acceptTimePolicy = policy
         let flow = Flow(client: client, upstream: upstream, loopback: loopback,
-                        policy: policy, log: log, queue: queue,
+                        policyProvider: { [weak self] in self?.policy ?? acceptTimePolicy },
+                        log: log, queue: queue,
                         onNote: { [weak self] msg in self?.onNote?(msg) },
                         onDead: { [weak self] in
                             self?.queue.async { self?.flows[ObjectIdentifier(client)] = nil }
@@ -428,7 +472,9 @@ extension SessionProxy {
         private let client: NWConnection
         private let upstream: NWConnection
         private let loopback: Bool
-        private let policy: SessionProxy.Policy
+        // Reads the proxy's CURRENT policy per request, so a keep-alive connection picks up a
+        // Logging-tab toggle on its next request rather than pinning the accept-time value.
+        private let policyProvider: () -> SessionProxy.Policy
         private let log: SessionLog
         private let queue: DispatchQueue
         private let onDead: () -> Void
@@ -440,6 +486,7 @@ extension SessionProxy {
         private var recordWanted = false
         private var reqDone = false
         private var reqBody = Data()
+        private var bodyOverflow = false              // reqBody hit the cap; stop buffering
         private var reqNeed = -1                       // -1 unknown, 0..n remaining, -2 chunked
         private var reqChunker: HTTPParse.ChunkedDecoder?
         // response side
@@ -447,6 +494,7 @@ extension SessionProxy {
         private var respMode: RespMode = .head
         private var respSSE: SSEReassembler?
         private var respJSON = Data()
+        private var respOverflow = false              // respJSON hit the cap; stop buffering
         private var respNeed = -1
         private var respChunker: HTTPParse.ChunkedDecoder?
         private var respStatus: Int?
@@ -459,10 +507,10 @@ extension SessionProxy {
         private static let bodyCap = 8 * 1024 * 1024
 
         init(client: NWConnection, upstream: NWConnection, loopback: Bool,
-             policy: SessionProxy.Policy, log: SessionLog, queue: DispatchQueue,
+             policyProvider: @escaping () -> SessionProxy.Policy, log: SessionLog, queue: DispatchQueue,
              onNote: @escaping (String) -> Void, onDead: @escaping () -> Void) {
             self.client = client; self.upstream = upstream; self.loopback = loopback
-            self.policy = policy; self.log = log; self.queue = queue
+            self.policyProvider = policyProvider; self.log = log; self.queue = queue
             self.onNote = onNote; self.onDead = onDead
         }
 
@@ -524,7 +572,7 @@ extension SessionProxy {
             let path = head.path ?? ""
             reqBuf = Data(reqBuf.dropFirst(end))
             guard path.hasPrefix("/v1/") else { return }          // pipe silently, no record
-            recordWanted = SessionProxy.shouldRecord(policy: policy, loopbackPeer: loopback)
+            recordWanted = SessionProxy.shouldRecord(policy: policyProvider(), loopbackPeer: loopback)
             guard recordWanted else { return }
             record = SessionRecord(tsStart: Date(), clientHint: head.headers["user-agent"],
                                    clientLoopback: loopback, path: path)
@@ -540,20 +588,33 @@ extension SessionProxy {
         private func consumeReqBody(_ data: Data) {
             guard recordWanted, !reqDone else { return }
             if reqNeed == -2 {
-                if let out = reqChunker?.feed(data) { reqBody.append(out) }
+                if let out = reqChunker?.feed(data) { appendReqBody(out) }
                 if reqChunker?.isComplete == true { finishRequest() }
                 return
             }
-            reqBody.append(data)
+            appendReqBody(data)
             reqNeed -= data.count
             if reqNeed <= 0 { finishRequest() }
+        }
+
+        // Append request-body bytes to the recording buffer, stopping at bodyCap and flagging
+        // overflow. Forwarding is a raw byte pipe and never touches this buffer.
+        private func appendReqBody(_ data: Data) {
+            guard !bodyOverflow else { return }
+            if reqBody.count + data.count > Self.bodyCap {
+                let room = Self.bodyCap - reqBody.count
+                if room > 0 { reqBody.append(data.prefix(room)) }
+                bodyOverflow = true
+            } else {
+                reqBody.append(data)
+            }
         }
 
         private func finishRequest() {
             guard !reqDone else { return }
             reqDone = true
             guard var rec = record else { return }
-            if reqBody.count > Self.bodyCap {
+            if bodyOverflow {
                 rec.error = "malformed"; rec.parsed = false
                 record = rec; return
             }
@@ -613,14 +674,31 @@ extension SessionProxy {
                 if respSSE?.result().sawDone == true { finalize(error: nil) }
             case .json:
                 if respNeed == -2 {
-                    if let out = respChunker?.feed(data) { respJSON.append(out) }
+                    if let out = respChunker?.feed(data) { appendRespJSON(out) }
                     if respChunker?.isComplete == true { finishResponseJSON() }
                 } else {
-                    respJSON.append(data)
-                    if respNeed >= 0, respJSON.count >= respNeed { finishResponseJSON() }
+                    appendRespJSON(data)
+                    if respNeed >= 0 {
+                        respNeed -= data.count
+                        if respNeed <= 0 { finishResponseJSON() }
+                    }
                 }
             case .ignore:
                 break
+            }
+        }
+
+        // Append response-body bytes to the recording buffer, stopping at bodyCap and flagging
+        // overflow. The rawResponse copy in finishResponseJSON therefore holds at most the
+        // capped prefix, never the whole body.
+        private func appendRespJSON(_ data: Data) {
+            guard !respOverflow else { return }
+            if respJSON.count + data.count > Self.bodyCap {
+                let room = Self.bodyCap - respJSON.count
+                if room > 0 { respJSON.append(data.prefix(room)) }
+                respOverflow = true
+            } else {
+                respJSON.append(data)
             }
         }
 
@@ -664,8 +742,10 @@ extension SessionProxy {
             // keep-alive: a clean completed exchange re-arms the parser for the next request.
             if error == nil {
                 reqBuf = Data(); reqDone = false; reqBody = Data(); reqNeed = -1; reqChunker = nil
+                bodyOverflow = false
                 respBuf = Data(); respMode = .head; respSSE = nil; respJSON = Data()
                 respNeed = -1; respChunker = nil; respStatus = nil; finalized = false
+                respOverflow = false
             }
         }
 

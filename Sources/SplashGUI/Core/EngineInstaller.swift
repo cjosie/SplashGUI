@@ -153,7 +153,10 @@ final class EngineInstaller: ObservableObject {
             }
 
             await MainActor.run { self.step = .extracting }
-            try Self.run("/usr/bin/tar", ["-xzf", stagedTar.path, "-C", Self.stagedDir.path])
+            // Extracting a multi-GB archive is the slow step of the install — it gets the
+            // full budget, explicitly.
+            try Self.run("/usr/bin/tar", ["-xzf", stagedTar.path, "-C", Self.stagedDir.path],
+                         timeout: 1800)
             // The archive's top-level directory is always named for the VERSION, while
             // `name` gains a URL hash whenever pin.url differs from the compiled default
             // (a resolved-latest or custom pin). Expecting stagedRoot there meant every
@@ -163,13 +166,18 @@ final class EngineInstaller: ObservableObject {
                 throw InstallError.preflight("Extracted archive has no release.json in any payload directory; unexpected archive layout.")
             }
             for rel in ["python/bin/python3", "engine/splash"] {
-                try? Self.fm.setAttributes([.posixPermissions: 0o755],
+                // A failed chmod must fail the install HERE, not later as an opaque exec
+                // error from the probe (the macmon path does the same — plain try).
+                try Self.fm.setAttributes([.posixPermissions: 0o755],
                     ofItemAtPath: extractedRoot.appendingPathComponent(rel).path)
             }
 
             await MainActor.run { self.step = .validating }
+            // A `--help` probe should answer in seconds; a short budget turns a wedged
+            // probe into a loud install failure instead of a forever hang.
             try Self.run(extractedRoot.appendingPathComponent("python/bin/python3").path,
-                ["-u", extractedRoot.appendingPathComponent("install/launcher.py").path, "--help"])
+                ["-u", extractedRoot.appendingPathComponent("install/launcher.py").path, "--help"],
+                timeout: 15)
 
             await MainActor.run { self.step = .switching }
             let finalDir = Self.engineRoot.appendingPathComponent(name, isDirectory: true)
@@ -328,13 +336,31 @@ final class EngineInstaller: ObservableObject {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    static func run(_ exe: String, _ args: [String]) throws {
+    // Run an executable to completion. A child that never exits is killed at `timeout`
+    // (SIGTERM, a short grace, then SIGKILL) and a timeout thrown — a wedged tar or probe
+    // must not hang the install forever (the same deadline pattern as Macmon.runCapturing).
+    // The default budget fits the slow step (extracting a multi-GB archive); short probes
+    // pass their own.
+    static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 1800) throws {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
+        let deadline = Date().addingTimeInterval(timeout)
+        while p.isRunning {
+            if Date() >= deadline {
+                p.terminate()
+                let killDeadline = Date().addingTimeInterval(2)
+                while p.isRunning, Date() < killDeadline { usleep(20_000) }
+                if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+                p.waitUntilExit()
+                throw InstallError.timedOut(exe: exe, pid: Int(p.processIdentifier),
+                                            seconds: Int(timeout))
+            }
+            usleep(20_000)
+        }
         p.waitUntilExit()
         if p.terminationStatus != 0 {
             throw InstallError.preflight("`\(exe)` exited with status \(p.terminationStatus).")
@@ -361,9 +387,14 @@ final class EngineInstaller: ObservableObject {
 
 enum InstallError: LocalizedError {
     case preflight(String)
+    case timedOut(exe: String, pid: Int, seconds: Int)
+
     var errorDescription: String? {
         switch self {
-        case .preflight(let m): return m
+        case .preflight(let m):
+            return m
+        case .timedOut(let exe, let pid, let seconds):
+            return "`\(exe)` (pid \(pid)) was still running after \(seconds)s; sent SIGTERM, then SIGKILL."
         }
     }
 }

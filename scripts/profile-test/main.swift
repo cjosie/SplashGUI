@@ -215,6 +215,27 @@ func runTests() {
     off.maxCacheDisk = "auto"
     check("auto leaves the SSD quota to the engine", !SplashServer.buildArguments(for: off).contains("--max-cache-disk"))
 
+    // F3: --persistent-cache follows the engine's real rule (serve_options.py:1041): it is
+    // refused only when the quota is EXPLICITLY "0". A blank quota means auto — a valid
+    // quota — so the flag still emits; and --cache-dir must never ride without it
+    // (serve_options.py:1049 refuses the pair the other way).
+    var pc = RunConfig()
+    pc.persistentCache = true
+    pc.maxCacheDisk = ""   // blank == auto
+    pc.cacheDir = "/tmp/splash-cache"
+    let pcAutoArgs = SplashServer.buildArguments(for: pc)
+    check("blank quota (auto) still emits --persistent-cache",
+          pcAutoArgs.contains("--persistent-cache"), pcAutoArgs.joined(separator: " "))
+    check("--cache-dir rides with the auto-quota persistent cache",
+          flagValue(pcAutoArgs, "--cache-dir") == "/tmp/splash-cache",
+          pcAutoArgs.joined(separator: " "))
+    pc.maxCacheDisk = "0"
+    let pcOffArgs = SplashServer.buildArguments(for: pc)
+    check("explicit 0 quota withholds --persistent-cache",
+          !pcOffArgs.contains("--persistent-cache"), pcOffArgs.joined(separator: " "))
+    check("--cache-dir never rides without --persistent-cache",
+          !pcOffArgs.contains("--cache-dir"), pcOffArgs.joined(separator: " "))
+
     // F2: LAN serving. --host goes to the engine only when the toggle is on, and a config
     // written before the toggle existed must decode it defaulted, not throw (the Codable trap).
     check("loopback default: no --host on the command line",
@@ -1283,12 +1304,52 @@ func runTests() {
             && m.config.run.sparseKvMemory == "1200M"
             && m.config.run.thinkingTokenBudget == "16384" && m.config.run.verifyRowsAll == true)
 
+    // M8: EngineInstaller.run must not wait forever — a wedged child is killed at the
+    // deadline (SIGTERM, short grace, SIGKILL) and the timeout carries the pid, so the
+    // process is verifiably gone afterwards (kill -0 must fail: reaped, not zombie).
+    var wedgedPID: Int?
+    do {
+        try EngineInstaller.run("/bin/sleep", ["5"], timeout: 0.5)
+        check("installer run() times out a wedged child", false, "no error thrown")
+    } catch let e as InstallError {
+        if case .timedOut(_, let pid, _) = e {
+            check("installer run() times out a wedged child", true)
+            wedgedPID = pid
+        } else {
+            check("installer run() times out a wedged child", false, "\(e)")
+        }
+    } catch {
+        check("installer run() times out a wedged child", false, "\(error)")
+    }
+    if let pid = wedgedPID {
+        check("timed-out child is gone (kill -0 fails)", kill(Int32(pid), 0) != 0)
+    }
+
+    // M9: the SIGKILL fallback derives from the user's --shutdown-timeout (engine max 15 s)
+    // so the drain is never truncated by the app's own watchdog; floored at the old fixed
+    // 8 s so default configs keep today's behaviour.
+    check("watchdog floors a 5s stop grace at 8s",
+          SplashServer.killTimerInterval(shutdownTimeout: "5") == 8.0)
+    check("watchdog clears a 15s stop grace plus margin",
+          SplashServer.killTimerInterval(shutdownTimeout: "15") >= 17.0,
+          "\(SplashServer.killTimerInterval(shutdownTimeout: "15"))")
+    check("watchdog parses the s-suffix form",
+          SplashServer.killTimerInterval(shutdownTimeout: "10s") >= 12.0)
+    check("watchdog floors empty/0/off grace at 8s",
+          SplashServer.killTimerInterval(shutdownTimeout: "") == 8.0
+            && SplashServer.killTimerInterval(shutdownTimeout: "0") == 8.0
+            && SplashServer.killTimerInterval(shutdownTimeout: "off") == 8.0)
+
     checkStockImport()
     checkLoggingParses()
     checkLoggingStore()
     checkPerformanceLog()
     checkLoggingPlanning()
     checkLoggingE2E()
+    checkProxyCaps()
+
+    checkClientBadPort()
+    checkStartStopRace()
 
     exit(failures == 0 ? 0 : 1)
 }
@@ -1446,6 +1507,19 @@ func lgWaitUntil(_ seconds: TimeInterval = 4, _ cond: () -> Bool) -> Bool {
     while Date() < deadline {
         if cond() { return true }
         usleep(40_000)
+    }
+    return cond()
+}
+
+// Like lgWaitUntil but pumps RunLoop.main, so MAIN-ACTOR work can progress while we wait —
+// required for conditions that depend on @MainActor Tasks (AppModel's start/settle Tasks).
+// Plain usleep() starves them: the wait itself is the reason the condition never turns true.
+@MainActor
+func lgWaitMain(_ seconds: TimeInterval = 4, _ cond: @MainActor () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        if cond() { return true }
     }
     return cond()
 }
@@ -1780,4 +1854,258 @@ func checkLoggingE2E() {
     proxy.stop()
     engine?.stop()
     try? FileManager.default.removeItem(at: tmp)
+}
+
+// MARK: - proxy cap / policy-liveness / bad-port checks (live pipe on loopback)
+
+// Raw loopback socket helpers for the overflow and keep-alive tests (URLSession can't
+// trickle a body in small writes or hold one connection open across a mid-stream policy flip).
+func lgConnect(_ port: Int) -> Int32 {
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = in_port_t(UInt16(port)).bigEndian
+    addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return -1 }
+    let rc = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    if rc != 0 { close(fd); return -1 }
+    var tv = timeval(tv_sec: 5, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    return fd
+}
+
+func lgSend(_ fd: Int32, _ s: String) {
+    _ = s.withCString { send(fd, $0, strlen($0), 0) }
+}
+
+func lgReadSome(_ fd: Int32, _ n: Int = 65536) -> Data {
+    var buf = [UInt8](repeating: 0, count: n)
+    let r = recv(fd, &buf, n, 0)
+    guard r > 0 else { return Data() }
+    return Data(buf[0..<r])
+}
+
+// A keep-alive-capable fake engine: answers every request (parsing content-length) and keeps
+// the connection open, so the policy-liveness test can drive two requests on one connection.
+final class KeepAliveEngine {
+    let listener: NWListener
+    let queue = DispatchQueue(label: "ka.engine")
+    init(port: Int) throws {
+        listener = try NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: UInt16(port))!)
+        listener.newConnectionHandler = { [queue] conn in KeepAliveEngine.serve(conn, on: queue) }
+    }
+    func start() { listener.start(queue: queue) }
+    func stop() { listener.cancel() }
+
+    static func serve(_ conn: NWConnection, on queue: DispatchQueue) {
+        conn.start(queue: queue)
+        var buf = Data()
+        func read() {
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { d, _, complete, _ in
+                if let d { buf.append(d) }
+                // Answer each complete request (head + declared body) without closing the
+                // connection, so the client can send the next one on the same socket.
+                while let range = buf.range(of: Data("\r\n\r\n".utf8)) {
+                    let headS = String(decoding: buf[buf.startIndex..<range.lowerBound], as: UTF8.self)
+                    var cl = 0
+                    for line in headS.components(separatedBy: "\r\n")
+                    where line.lowercased().hasPrefix("content-length:") {
+                        cl = Int(line.split(separator: ":", maxSplits: 1).last?
+                            .trimmingCharacters(in: .whitespaces) ?? "") ?? 0
+                    }
+                    let headEnd = range.upperBound
+                    guard buf.count - headEnd >= cl else { break }   // wait for the full body
+                    buf = Data(buf[buf.index(headEnd, offsetBy: cl)...])
+                    let body = #"{"object":"list","data":[{"id":"m1"}]}"#
+                    let out = Data("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: \(body.count)\r\n\r\n\(body)".utf8)
+                    conn.send(content: out, completion: .contentProcessed { _ in })
+                }
+                if complete { conn.cancel(); return }
+                read()
+            }
+        }
+        read()
+    }
+}
+
+func checkProxyCaps() {
+    // M6-secondary: an out-of-range publicPort must throw through the existing path, not
+    // trap in UInt16(publicPort) before the guard can run.
+    let scratch = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("splash-caps-\(UUID().uuidString)", isDirectory: true)
+    for badPort in [-1, 70000] {
+        do {
+            _ = try SessionProxy(publicPort: badPort, internalPort: 8096, lanBind: false,
+                                 policy: .init(), log: SessionLog(dir: scratch))
+            check("SessionProxy port \(badPort) throws instead of trapping", false, "init did not throw")
+        } catch {
+            check("SessionProxy port \(badPort) throws instead of trapping", true)
+        }
+    }
+
+    // M2/M3: a request declaring a content-length just over the 8 MiB bodyCap, trickled in
+    // small writes, must stop buffering at the cap and mark the record malformed — while the
+    // client is still proxied (the engine answers once it has the full declared body).
+    guard let pub = SessionProxy.pickInternalPort(publicPort: 43000 + Int.random(in: 0..<1000)),
+          let internalPort = SessionProxy.pickInternalPort(publicPort: pub) else {
+        check("proxy overflow: body over the cap is malformed, still proxied, no crash", false, "no free test ports")
+        return
+    }
+    let engine = try? FakeEngine(port: internalPort)
+    engine?.start()
+    let tmp = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("splash-caps-\(UUID().uuidString)", isDirectory: true)
+    let log = SessionLog(dir: tmp)
+    guard let proxy = try? SessionProxy(publicPort: pub, internalPort: internalPort,
+                                        lanBind: false, policy: .init(logLocal: true, logLAN: false), log: log)
+    else {
+        check("proxy overflow: body over the cap is malformed, still proxied, no crash", false, "proxy init failed")
+        return
+    }
+    proxy.start()
+    _ = lgWaitUntil(3) { lgRequest("http://127.0.0.1:\(pub)/status") == 200 }
+
+    let bigCL = 8 * 1024 * 1024 + 8 * 1024   // 8 MiB + 8 KiB, just over the cap
+    let head = "POST /v1/chat/completions HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: \(bigCL)\r\n\r\n"
+    var got200 = false
+    let fd = lgConnect(pub)
+    if fd >= 0 {
+        lgSend(fd, head)
+        let chunk = Data(repeating: 0x41, count: 4096)
+        var sent = 0
+        while sent < bigCL {
+            let n = min(4096, bigCL - sent)
+            let w = chunk.withUnsafeBytes { ptr in send(fd, ptr.baseAddress, n, 0) }
+            guard w > 0 else { break }
+            sent += Int(w)
+        }
+        let resp = lgReadSome(fd)
+        got200 = String(decoding: resp.prefix(12), as: UTF8.self).hasPrefix("HTTP/1.1 200")
+        close(fd)
+    }
+    let rec = lgWaitUntil(6) { SessionLog.tail(dir: tmp, limit: 10).first?.error == "malformed" }
+        ? SessionLog.tail(dir: tmp, limit: 1).first : nil
+    check("proxy overflow: body over the cap is malformed, still proxied, no crash",
+          got200 && rec?.error == "malformed" && rec?.parsed == false && rec?.requestJSON == nil,
+          "resp200 \(got200) err \(rec?.error ?? "nil") parsed \(rec?.parsed.map(String.init) ?? "nil")")
+    proxy.stop()
+    engine?.stop()
+    try? FileManager.default.removeItem(at: tmp)
+
+    // M4: policy liveness on a keep-alive connection — one connection, two requests, a policy
+    // flip between them. The first (logLocal on) is recorded; after flipping logLocal off,
+    // the second request on the SAME connection must not be recorded.
+    guard let pub2 = SessionProxy.pickInternalPort(publicPort: pub + 200),
+          let internalPort2 = SessionProxy.pickInternalPort(publicPort: pub2) else {
+        check("proxy policy liveness: a keep-alive request follows the NEW policy", false, "no free test ports")
+        return
+    }
+    let kaEngine = try? KeepAliveEngine(port: internalPort2)
+    kaEngine?.start()
+    let tmp2 = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("splash-caps-\(UUID().uuidString)", isDirectory: true)
+    let log2 = SessionLog(dir: tmp2)
+    guard let proxy2 = try? SessionProxy(publicPort: pub2, internalPort: internalPort2,
+                                         lanBind: false, policy: .init(logLocal: true, logLAN: false), log: log2)
+    else {
+        check("proxy policy liveness: a keep-alive request follows the NEW policy", false, "proxy init failed")
+        return
+    }
+    proxy2.start()
+    _ = lgWaitUntil(3) { lgRequest("http://127.0.0.1:\(pub2)/status") == 200 }
+
+    let fd2 = lgConnect(pub2)
+    if fd2 >= 0 {
+        lgSend(fd2, "GET /v1/models HTTP/1.1\r\nhost: x\r\n\r\n")
+        _ = lgReadSome(fd)
+        let firstRecorded = lgWaitUntil(4) { SessionLog.tail(dir: tmp2, limit: 10).count >= 1 }
+        proxy2.updatePolicy(.init(logLocal: false, logLAN: false))
+        lgSend(fd, "GET /v1/models HTTP/1.1\r\nhost: x\r\n\r\n")
+        _ = lgReadSome(fd)
+        usleep(400_000)
+        let tail = SessionLog.tail(dir: tmp2, limit: 10)
+        check("proxy policy liveness: first request recorded (logLocal on)", firstRecorded)
+        check("proxy policy liveness: second keep-alive request follows the NEW policy (not recorded)",
+              tail.count == 1, "tail \(tail.count)")
+        close(fd2)
+    } else {
+        check("proxy policy liveness: first request recorded (logLocal on)", false, "could not connect")
+        check("proxy policy liveness: second keep-alive request follows the NEW policy (not recorded)",
+              false, "could not connect")
+    }
+    proxy2.stop()
+    kaEngine?.stop()
+    try? FileManager.default.removeItem(at: tmp2)
+}
+
+// M6: a hand-edited out-of-range port (70000, -1) used to force-unwrap URL(string:) and
+// crash the app at launch via the adopt probe. Now every call reports not-ready/nil.
+// SplashClient is nonisolated, so the async calls run off the main actor while this
+// thread waits — no deadlock.
+func checkClientBadPort() {
+    for badPort in [70000, -1] {
+        let client = SplashClient(port: badPort)
+        let sem = DispatchSemaphore(value: 0)
+        var ready = true
+        var status: StatusSnapshot? = StatusSnapshot(raw: [:])
+        var metric: Double? = 1.0
+        var probe: (open: Bool, pid: Int?, detail: String?) = (true, 1, "sentinel")
+        Task.detached {
+            ready = await client.ready()
+            status = await client.fetchStatus()
+            metric = await client.fetchMetric("splash_decode_tokens_per_second")
+            probe = await client.probePort()
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + 5)
+        let ok = !ready && status == nil && metric == nil && !probe.open && probe.pid == nil
+        check("SplashClient port \(badPort): no crash, every call reports not-ready", ok,
+              "ready \(ready) statusNil \(status == nil) metric \(metric ?? -1) probeOpen \(probe.open)")
+    }
+}
+
+// M5: start() spawns a Task that stop() must be able to void. The seam IS drivable here:
+// a listener that accepts but never answers suspends probePort inside the start Task, and
+// stop() lands in that window. After the probe returns, the generation/cancel guard must
+// bail before server.launch — the observable is the bail note plus no engine process.
+@MainActor
+func checkStartStopRace() {
+    guard let p = SessionProxy.pickInternalPort(publicPort: 42000 + Int.random(in: 0..<5000)) else {
+        check("start/stop race: a cancelled start cannot reach launch", false, "no free test port")
+        return
+    }
+    let m2 = AppModel()
+    guard m2.canStart else {
+        check("start/stop race: a cancelled start cannot reach launch", true,
+              "adopted a live engine on the fixture port, skipped")
+        return
+    }
+    let silent = try? NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: UInt16(p))!)
+    guard let silent else {
+        check("start/stop race: a cancelled start cannot reach launch", true, "bind raced, skipped")
+        return
+    }
+    let silentQueue = DispatchQueue(label: "splashgui.silent")
+    silent.newConnectionHandler = { conn in conn.start(queue: silentQueue) }
+    silent.start(queue: silentQueue)
+    // A custom ID not on disk keeps start()'s synchronous pre-checks deterministic
+    // (no local entry, no catalog hash mismatch) so the only interesting path is the race.
+    m2.config.run.modelID = "someone/Model:x"
+    m2.config.run.port = p
+    m2.start()
+    // Pump the main actor for 0.4 s so the start Task genuinely reaches probePort and
+    // suspends against the silent listener before Stop lands (the real interleaving).
+    _ = lgWaitMain(0.4) { false }
+    m2.stop()         // cancels the start Task and bumps the generation
+    let bailed = lgWaitMain(4) { m2.server.logLines.contains { $0.contains("start cancelled before launch") } }
+    let settled = lgWaitMain(2) { m2.phase == .stopped }
+    check("start/stop race: a cancelled start bails before launch",
+          bailed && !m2.server.isRunning, bailed ? "bailed, no engine process" : "no bail note")
+    check("start/stop race: phase settles to .stopped after the cancelled start", settled, "\(m2.phase)")
+    silent.cancel()
+    m2.config.run.modelID = A   // leave the fixture model for any later reader
 }
