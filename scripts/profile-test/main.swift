@@ -21,7 +21,7 @@ func runTests() {
     check("old config decodes — typed values survived",
           cfg.run.maxContext == "100K" && cfg.sampling.temperature == 0.23,
           "\(cfg.run.maxContext) / \(cfg.sampling.temperature)")
-    check("schemaVersion migrated to 9", cfg.run.schemaVersion == 9, "\(cfg.run.schemaVersion ?? -1)")
+    check("schemaVersion migrated to 10", cfg.run.schemaVersion == 10, "\(cfg.run.schemaVersion ?? -1)")
     let brew = EngineInstaller.externalEngineVersion()
     check("schema 7 prefers a Homebrew engine when one is installed",
           brew == nil ? cfg.engineMode == .pinned : cfg.engineMode == .homebrew,
@@ -49,7 +49,7 @@ func runTests() {
     v7.run.thinkingTokenBudget = "16384"
     v7.run.verifyRowsAll = true
     ConfigStore.migrate(&v7)
-    check("v7 config migrates through to schema 9", v7.run.schemaVersion == 9, "\(v7.run.schemaVersion ?? -1)")
+    check("v7 config migrates through to schema 10", v7.run.schemaVersion == 10, "\(v7.run.schemaVersion ?? -1)")
     check("v8 seeds a profile with the current model's live knobs",
           v7.modelProfiles[A]?.pleMemory == "2G"
             && v7.modelProfiles[A]?.expertMemory == "16G"
@@ -83,9 +83,25 @@ func runTests() {
     v8.run.allowedHosts = ["host.docker.internal"]
     v8.run.apiKey = "s3cret"
     ConfigStore.migrate(&v8)
-    check("v8 config migrates to schema 9", v8.run.schemaVersion == 9, "\(v8.run.schemaVersion ?? -1)")
+    check("v8 config migrates through to schema 10", v8.run.schemaVersion == 10, "\(v8.run.schemaVersion ?? -1)")
     check("v8→v9 preserves already-set additive fields", v8.run.allowedHosts == ["host.docker.internal"]
           && v8.run.apiKey == "s3cret", v8.run.allowedHosts.joined(separator: ","))
+
+    // v9→v10: the full-exposure pass surfaces the last 17 serve flags. All additive with
+    // engine-matching defaults, so the step is a version bump and rewrites nothing.
+    var v9 = AppConfig()
+    v9.run.schemaVersion = 9
+    v9.run.modelID = A
+    v9.run.reasoningEffortOverride = "high"
+    v9.run.samplingDefaults = ["temperature=0.7"]
+    ConfigStore.migrate(&v9)
+    check("v9 config migrates to schema 10", v9.run.schemaVersion == 10, "\(v9.run.schemaVersion ?? -1)")
+    check("v9→v10 preserves already-set additive fields and defaults the rest",
+          v9.run.reasoningEffortOverride == "high" && v9.run.samplingDefaults == ["temperature=0.7"]
+            && v9.run.weights == "original" && v9.run.stateFormat == "fp32"
+            && v9.run.cachedStates == "int8" && v9.run.activations.isEmpty
+            && v9.run.disableANE == false && v9.run.maxRequestSize.isEmpty,
+          v9.run.weights)
 
     // B: switching to an untuned model starts it on its CARD — the thinking-mode set both cards
     // publish (1.0 / 0.95 / 20, reasoning left at model default).
@@ -171,7 +187,7 @@ func runTests() {
           "\(reread.modelProfiles[B]?.sampling.temperature ?? -1)")
     check("typed temp 0.55 survives a save", reread.sampling.temperature == 0.55,
           "\(reread.sampling.temperature)")
-    check("schemaVersion stays 9", reread.run.schemaVersion == 9)
+    check("schemaVersion stays 10", reread.run.schemaVersion == 10)
     // startOnLaunch is absent from this v2 fixture — the tolerant decoder must default it
     // false, not throw the whole config back to factory (the Codable missing-key trap).
     check("startOnLaunch defaults false when the key is absent", reread.startOnLaunch == false)
@@ -367,21 +383,30 @@ func runTests() {
     } else {
         check("serve options round-trip through a save", false, "encode/decode threw")
     }
-    // The arch gate on the launch copy: knobs typed for a model that lacks the memory never
-    // reach the engine; the models that have them keep them.
+    // The arch gate on the launch copy: knobs (and the state precisions) typed for a model
+    // that lacks the memory never reach the engine; the models that have them keep them.
     let flashNextID = "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Q2_0"
     let moeID = "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M"
-    func knobsKept(_ id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool) {
+    func knobsKept(_ id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool) {
         var r = RunConfig()
         r.pleMemory = "2G"
         r.expertMemory = "16G"
         r.sparseKvMemory = "1200M"
+        r.stateFormat = "bf16"
+        r.cachedStates = "exact"
         r.clearingUnsupportedMemoryKnobs(forModelID: id)
-        return (!r.pleMemory.isEmpty, !r.expertMemory.isEmpty, !r.sparseKvMemory.isEmpty)
+        return (!r.pleMemory.isEmpty, !r.expertMemory.isEmpty, !r.sparseKvMemory.isEmpty,
+                // kept = still at the typed non-default values; cleared = reset to the engine's
+                r.stateFormat == "bf16" && r.cachedStates == "exact")
     }
     let denseKept = knobsKept(A)
     check("knobs dropped for a dense 27B row",
           !denseKept.ple && !denseKept.expert && !denseKept.sparseKv)
+    // The 27B HAS a recurrent state (engine fact), so the state precisions survive on it;
+    // Flint does not, so the launch copy resets them to the engine defaults.
+    check("the 27B keeps the state precisions (recurrent_state true)", denseKept.state)
+    let flintKept = knobsKept("unsloth/flint-GGUF:UD-Q4_K_XL")
+    check("Flint drops the state precisions (recurrent_state false)", !flintKept.state)
     let fnKept = knobsKept(flashNextID)
     check("Flash-Next keeps PLE, sparse-KV and experts",
           fnKept.ple && fnKept.sparseKv && fnKept.expert)
@@ -394,8 +419,155 @@ func runTests() {
     // knob is offered and kept — the engine ignores the ones the model lacks. The old name
     // heuristic is gone: it mis-tagged re-quants, which is the whole reason for the engine path.
     check("a typed ID not yet on disk shows every knob (arch unknown until installed)",
-          customFN.ple && customFN.expert && customFN.sparseKv
-            && customNone.ple && customNone.expert && customNone.sparseKv)
+          customFN.ple && customFN.expert && customFN.sparseKv && customFN.state
+            && customNone.ple && customNone.expert && customNone.sparseKv && customNone.state)
+
+    // F4: the schema-10 full-exposure flags. Defaults keep every flag off the command line;
+    // set values reach it; the two engine-mutually-exclusive pairs are guarded at emission
+    // (reasoning override vs default effort, ANE off vs recalibrate); and the fields decode
+    // defaulted when absent (the Codable trap) and round-trip through a save.
+    let s10Defaults = SplashServer.buildArguments(for: RunConfig())
+    check("schema-10 flags stay off the command line by default",
+          !s10Defaults.contains("--weights") && !s10Defaults.contains("--state-format")
+            && !s10Defaults.contains("--cached-states") && !s10Defaults.contains("--activations")
+            && !s10Defaults.contains("--thinking-end-text") && !s10Defaults.contains("--sampling-default")
+            && !s10Defaults.contains("--reasoning-effort") && !s10Defaults.contains("--chat-template-file")
+            && !s10Defaults.contains("--max-request-size") && !s10Defaults.contains("--max-image-pixels")
+            && !s10Defaults.contains("--request-timeout") && !s10Defaults.contains("--shutdown-timeout")
+            && !s10Defaults.contains("--queue-size") && !s10Defaults.contains("--max-concurrent-requests")
+            && !s10Defaults.contains("--disable-ane") && !s10Defaults.contains("--recalibrate-ane")
+            && !s10Defaults.contains("--allow-idle-sleep"),
+          s10Defaults.joined(separator: " "))
+    var s10 = RunConfig()
+    s10.weights = "auto"
+    s10.stateFormat = "bf16"
+    s10.cachedStates = "exact"
+    s10.activations = "bf16"
+    s10.thinkingEndText = "now answer</think>"
+    s10.samplingDefaults = ["temperature=0.7", "", "top_k=40"]
+    s10.chatTemplateFile = "/tmp/tpl.jinja"
+    s10.maxRequestSize = "256M"
+    s10.maxImagePixels = "1048576"
+    s10.requestTimeout = "30m"
+    s10.shutdownTimeout = "off"
+    s10.queueSize = "16"
+    s10.maxConcurrentRequests = "2"
+    s10.disableANE = true
+    s10.recalibrateANE = true   // set together with disableANE: the engine refuses the pair
+    s10.allowIdleSleep = true
+    let s10Args = SplashServer.buildArguments(for: s10)
+    check("weights auto reaches the engine", flagValue(s10Args, "--weights") == "auto")
+    check("state format reaches the engine", flagValue(s10Args, "--state-format") == "bf16")
+    check("cached states reaches the engine", flagValue(s10Args, "--cached-states") == "exact")
+    check("activations reach the engine", flagValue(s10Args, "--activations") == "bf16")
+    check("thinking end text reaches the engine",
+          flagValue(s10Args, "--thinking-end-text") == "now answer</think>")
+    check("sampling-default is repeatable and drops empties",
+          s10Args.reduce(into: 0) { if $1 == "--sampling-default" { $0 += 1 } } == 2
+            && s10Args.contains("temperature=0.7") && s10Args.contains("top_k=40"),
+          s10Args.joined(separator: " "))
+    check("chat template file reaches the engine",
+          flagValue(s10Args, "--chat-template-file") == "/tmp/tpl.jinja")
+    check("the six request limits reach the engine",
+          flagValue(s10Args, "--max-request-size") == "256M"
+            && flagValue(s10Args, "--max-image-pixels") == "1048576"
+            && flagValue(s10Args, "--request-timeout") == "30m"
+            && flagValue(s10Args, "--shutdown-timeout") == "off"
+            && flagValue(s10Args, "--queue-size") == "16"
+            && flagValue(s10Args, "--max-concurrent-requests") == "2")
+    check("ANE off reaches the engine", s10Args.contains("--disable-ane"))
+    check("recalibrate is withheld while the ANE is off",
+          !s10Args.contains("--recalibrate-ane"), s10Args.joined(separator: " "))
+    var recal = RunConfig()
+    recal.recalibrateANE = true
+    check("recalibrate reaches the engine when the ANE is on",
+          SplashServer.buildArguments(for: recal).contains("--recalibrate-ane"))
+    check("idle sleep reaches the engine", s10Args.contains("--allow-idle-sleep"))
+    // The reasoning-effort pair: the override wins and the default flag stays home, so the
+    // engine's mutual exclusion can never refuse the start over a settings combination.
+    var both = RunConfig()
+    both.defaultReasoningEffort = "high"
+    both.reasoningEffortOverride = "minimal"
+    let bothArgs = SplashServer.buildArguments(for: both)
+    check("override emits --reasoning-effort and suppresses the default flag",
+          flagValue(bothArgs, "--reasoning-effort") == "minimal"
+            && !bothArgs.contains("--default-reasoning-effort"), bothArgs.joined(separator: " "))
+    var defaultOnly = RunConfig()
+    defaultOnly.defaultReasoningEffort = "high"
+    let defArgs = SplashServer.buildArguments(for: defaultOnly)
+    check("no override: the default effort flag rides as before",
+          flagValue(defArgs, "--default-reasoning-effort") == "high"
+            && !defArgs.contains("--reasoning-effort"), defArgs.joined(separator: " "))
+    // Codable: absent → defaulted (config kept), present → round-tripped.
+    let preS10 = #"{"run":{"port":8123,"modelID":"someone/Model:x"}}"#
+    if let p10d = preS10.data(using: .utf8),
+       let p10 = try? JSONDecoder().decode(AppConfig.self, from: p10d) {
+        check("schema-10 fields absent decode defaulted without losing the config",
+              p10.run.weights == "original" && p10.run.stateFormat == "fp32"
+                && p10.run.cachedStates == "int8" && p10.run.activations.isEmpty
+                && p10.run.thinkingEndText.isEmpty && p10.run.samplingDefaults.isEmpty
+                && p10.run.reasoningEffortOverride.isEmpty && p10.run.chatTemplateFile.isEmpty
+                && p10.run.maxRequestSize.isEmpty && p10.run.maxImagePixels.isEmpty
+                && p10.run.requestTimeout.isEmpty && p10.run.shutdownTimeout.isEmpty
+                && p10.run.queueSize.isEmpty && p10.run.maxConcurrentRequests.isEmpty
+                && p10.run.disableANE == false && p10.run.recalibrateANE == false
+                && p10.run.allowIdleSleep == false
+                && p10.run.port == 8123 && p10.run.modelID == "someone/Model:x")
+    } else {
+        check("schema-10 fields absent decode defaulted without losing the config", false, "decoder threw")
+    }
+    var s10cfg = AppConfig()
+    s10cfg.run.weights = "auto"
+    s10cfg.run.cachedStates = "exact"
+    s10cfg.run.samplingDefaults = ["min_p=0.1"]
+    s10cfg.run.reasoningEffortOverride = "low"
+    s10cfg.run.queueSize = "8"
+    s10cfg.run.allowIdleSleep = true
+    if let s10e = try? JSONEncoder().encode(s10cfg),
+       let s10back = try? JSONDecoder().decode(AppConfig.self, from: s10e) {
+        check("schema-10 fields round-trip through a save",
+              s10back.run.weights == "auto" && s10back.run.cachedStates == "exact"
+                && s10back.run.samplingDefaults == ["min_p=0.1"]
+                && s10back.run.reasoningEffortOverride == "low"
+                && s10back.run.queueSize == "8" && s10back.run.allowIdleSleep == true)
+    } else {
+        check("schema-10 fields round-trip through a save", false, "encode/decode threw")
+    }
+    // The five model-shape fields ride the profile: snapshot captures, apply restores, and a
+    // profile written before they existed decodes them at the engine defaults (the trap).
+    var pcfg = AppConfig()
+    pcfg.run.modelID = A
+    pcfg.run.weights = "auto"
+    pcfg.run.stateFormat = "bf16"
+    pcfg.run.cachedStates = "exact"
+    pcfg.run.activations = "bf16"
+    pcfg.run.thinkingEndText = "answer now</think>"
+    pcfg.modelProfiles[A] = ModelProfile.snapshot(of: pcfg)
+    var pleft = pcfg
+    pleft.run.weights = "original"
+    pleft.run.stateFormat = "fp32"
+    pleft.run.cachedStates = "int8"
+    pleft.run.activations = ""
+    pleft.run.thinkingEndText = ""
+    if let psnap = pcfg.modelProfiles[A] {
+        pleft.apply(profile: psnap)
+        check("the five model-shape fields ride the profile",
+              pleft.run.weights == "auto" && pleft.run.stateFormat == "bf16"
+                && pleft.run.cachedStates == "exact" && pleft.run.activations == "bf16"
+                && pleft.run.thinkingEndText == "answer now</think>")
+    } else {
+        check("the five model-shape fields ride the profile", false, "snapshot missing")
+    }
+    let legacyS10Profile = #"{"sampling":{"temperature":0.5},"auto":true}"#
+    if let lpd = legacyS10Profile.data(using: .utf8),
+       let lp = try? JSONDecoder().decode(ModelProfile.self, from: lpd) {
+        check("legacy profile without the schema-10 fields decodes defaulted",
+              lp.weights == "original" && lp.stateFormat == "fp32" && lp.cachedStates == "int8"
+                && lp.activations.isEmpty && lp.thinkingEndText.isEmpty
+                && lp.sampling.temperature == 0.5)
+    } else {
+        check("legacy profile without the schema-10 fields decodes defaulted", false, "decoder threw")
+    }
 
     // I: the Auto switch resolves the four covered fields at launch.
     let prof = AutoProfile(maxMemoryBytes: 40_000_000_000, contextTokens: 131_072, kvFormat: "int8")
@@ -459,7 +631,7 @@ func runTests() {
             check("all-auto schema 5 migrates to Auto on", migrated.run.auto == true)
             check("all-auto migration leaves KV at auto",
                   migrated.run.kvFormat == "auto", migrated.run.kvFormat)
-            check("all-auto migration lands on schema 9", migrated.run.schemaVersion == 9)
+            check("all-auto migration lands on schema 10", migrated.run.schemaVersion == 10)
         } else {
             check("all-auto schema 5 migrates to Auto on", false, "fixture write failed")
         }
@@ -892,6 +1064,7 @@ func runTests() {
             if entry.supportsExpertMemory != (f["experts"] as? Bool ?? false) { bad.append("expert") }
             if entry.supportsPleMemory != (f["ple_table"] as? Bool ?? false) { bad.append("ple") }
             if entry.supportsSparseKvMemory != (f["sparse_kv"] as? Bool ?? false) { bad.append("sparseKv") }
+            if entry.supportsRecurrentState != (f["recurrent_state"] as? Bool ?? false) { bad.append("state") }
             return bad.isEmpty ? nil : "\(entry.id): \(bad.joined(separator: ",")) != engine \(entry.family)"
         }
         check("catalog memory-knob facts match the engine's families report",
@@ -915,11 +1088,15 @@ func runTests() {
     let mlxK = CatalogModel.memoryKnobs(forID: "mlx-community/Qwen3.6-35B-A3B-4bit")
     let q2K = CatalogModel.memoryKnobs(forID: "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q2_K_XL")
     let denseK = CatalogModel.memoryKnobs(forID: A)
+    let flintK = CatalogModel.memoryKnobs(forID: "unsloth/flint-GGUF:UD-Q4_K_XL")
+    let inkK = CatalogModel.memoryKnobs(forID: "unsloth/Inkling-2-Mini-GGUF:UD-IQ3_XXS")
     check("catalog rows carry their memory-knob support",
-          fnK.ple && fnK.sparseKv && fnK.expert
-            && moeK.expert && !moeK.ple && !moeK.sparseKv
+          fnK.ple && fnK.sparseKv && fnK.expert && fnK.state
+            && moeK.expert && !moeK.ple && !moeK.sparseKv && moeK.state
             && mlxK.expert && q2K.expert
-            && !denseK.ple && !denseK.expert && !denseK.sparseKv)
+            && !denseK.ple && !denseK.expert && !denseK.sparseKv && denseK.state
+            && !flintK.state && !inkK.state,
+          "flint.state=\(flintK.state) ink.state=\(inkK.state)")
 
     // Phase 2 (typed / re-quant path): an installed model resolves its knobs from the family its
     // assembly recorded in model.json, mapped through the engine facts — this is how a differently-
@@ -1130,6 +1307,13 @@ func checkStockImport() {
         "--no-webui": "true", "--request-timeout": "5m", "--bogus-from-neverland": "x",
         "--allowed-host": "MyServer, docker-host", "--allowed-origin": "tauri://localhost",
         "--max-cache-disk-writes": "200G", "--cache-dir": "/tmp/splash-cache", "--api-key": "sekrit",
+        "--weights": "auto", "--state-format": "bf16", "--cached-states": "exact",
+        "--activations": "bf16", "--thinking-end-text": "answer now</think>",
+        "--sampling-default": "temperature=0.7, top_k=40", "--reasoning-effort": "minimal",
+        "--chat-template-file": "/tmp/tpl.jinja", "--max-request-size": "256M",
+        "--max-image-pixels": "1048576", "--shutdown-timeout": "10", "--queue-size": "16",
+        "--max-concurrent-requests": "2", "--disable-ane": "true", "--recalibrate-ane": "true",
+        "--allow-idle-sleep": "true",
     ]
     stock.localModels = ["/Models/Qwen3.8-27B-UD-IQ3_XXS.gguf"]
     stock.efforts = [stock.model: "low"]
@@ -1168,12 +1352,30 @@ func checkStockImport() {
     check("local model joins the Saved list with the app's own ID",
           c.savedModels.contains { $0.id == "local/Qwen3.8-27B-UD:IQ3_XXS" && $0.path == "/Models/Qwen3.8-27B-UD-IQ3_XXS.gguf" },
           "\(c.savedModels.map(\.id))")
-    check("unmodeled and bogus flags are skipped, not dropped silently",
-          r.skipped.contains { $0.hasPrefix("--request-timeout") }
-            && r.skipped.contains { $0.hasPrefix("--bogus-from-neverland") })
+    check("bogus flags are skipped, not dropped silently",
+          r.skipped.contains { $0.hasPrefix("--bogus-from-neverland") })
+    // The schema-10 flags: stock's Server screen offers nearly all of them, so a stock value
+    // must import rather than sit in the "Not imported" list (obfuscation-by-omission).
+    check("the schema-10 flags import",
+          c.run.requestTimeout == "5m" && c.run.weights == "auto" && c.run.stateFormat == "bf16"
+            && c.run.cachedStates == "exact" && c.run.activations == "bf16"
+            && c.run.thinkingEndText == "answer now</think>"
+            && c.run.samplingDefaults == ["temperature=0.7", "top_k=40"]
+            && c.run.reasoningEffortOverride == "minimal"
+            && c.run.chatTemplateFile == "/tmp/tpl.jinja" && c.run.maxRequestSize == "256M"
+            && c.run.maxImagePixels == "1048576" && c.run.shutdownTimeout == "10"
+            && c.run.queueSize == "16" && c.run.maxConcurrentRequests == "2"
+            && c.run.disableANE && c.run.recalibrateANE && c.run.allowIdleSleep,
+          "\(c.run.samplingDefaults) \(c.run.weights)")
+    check("nothing among the surfaced flags lands in Not imported",
+          !r.skipped.contains { $0.hasPrefix("--request-timeout") || $0.hasPrefix("--weights")
+              || $0.hasPrefix("--state-format") || $0.hasPrefix("--sampling-default")
+              || $0.hasPrefix("--max-concurrent-requests") || $0.hasPrefix("--activations") })
     check("the imported model got a profile snapshot",
           c.modelProfiles[stock.model]?.maxContext == "131072"
-            && c.modelProfiles[stock.model]?.sampling.reasoningEffort == "high")
+            && c.modelProfiles[stock.model]?.sampling.reasoningEffort == "high"
+            && c.modelProfiles[stock.model]?.weights == "auto"
+            && c.modelProfiles[stock.model]?.thinkingEndText == "answer now</think>")
 
     // Absent flags are the stock app's UNSET, whose engine defaults differ from this app's —
     // they must leave this app's values alone (port, persistent cache) but say so for port.
@@ -1212,6 +1414,9 @@ func checkStockImport() {
           twice.config.run.allowedHosts == c.run.allowedHosts
             && twice.config.run.allowedOrigins == c.run.allowedOrigins,
           "\(twice.config.run.allowedHosts)")
+    check("re-import does not duplicate sampling defaults",
+          twice.config.run.samplingDefaults == c.run.samplingDefaults,
+          "\(twice.config.run.samplingDefaults)")
 
     // A lone --ple-memory (a real stock case) sets a per-model knob and nothing Auto covers.
     // Since schema 8 the knobs are profile fields, so the import must still snapshot the profile

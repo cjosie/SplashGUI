@@ -6,10 +6,12 @@ import Foundation
 // it is called. We resolve a model to its engine family — the installed assembly's recorded family,
 // else the catalog row's curated family — and map that family through `splash families`.
 //
-// All callers run on the main actor (the Run tab, the launch path in AppModel); the families map is
+// All callers run on the main actor (the Model tab, the launch path in AppModel); the families map is
 // cached per engine version because shelling the engine on every view render would be wasteful.
 enum EngineFacts {
-    typealias Knobs = (ple: Bool, expert: Bool, sparseKv: Bool)
+    // `state` = recurrent_state: the model has GDN state, which --state-format and
+    // --cached-states act on (serve_options.py needs=).
+    typealias Knobs = (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool)
 
     private static let fm = FileManager.default
 
@@ -44,7 +46,8 @@ enum EngineFacts {
         for (family, f) in obj {
             result[family] = (ple: f["ple_table"] as? Bool ?? false,
                               expert: f["experts"] as? Bool ?? false,
-                              sparseKv: f["sparse_kv"] as? Bool ?? false)
+                              sparseKv: f["sparse_kv"] as? Bool ?? false,
+                              state: f["recurrent_state"] as? Bool ?? false)
         }
         return result
     }

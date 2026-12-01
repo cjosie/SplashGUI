@@ -415,14 +415,14 @@ final class AppModel: ObservableObject {
         config.savedModels.removeAll { $0.id == id }
     }
 
-    // Renames a saved entry in place, as typed (the Run tab's field writes every keystroke).
+    // Renames a saved entry in place, as typed (the Model tab's field writes every keystroke).
     func renameSavedModel(id: String, to label: String) {
         guard let i = config.savedModels.firstIndex(where: { $0.id == id }) else { return }
         config.savedModels[i].label = label
     }
 
     // The stock Splash app's stored config, read once per launch: its preferences don't change
-    // while we run, and the Run tab reads this to decide whether to offer the import.
+    // while we run, and the Model tab reads this to decide whether to offer the import.
     private static let stockSplash: StockSplashConfig? = StockSplashConfig.read()
 
     var stockSplashAvailable: Bool { Self.stockSplash != nil }
@@ -572,8 +572,9 @@ final class AppModel: ObservableObject {
         )
     }
 
-    // Which arch memory knobs the Run tab shows for the selected model.
-    var memoryKnobs: (ple: Bool, expert: Bool, sparseKv: Bool) {
+    // Which arch memory knobs the Model tab shows for the selected model (state = recurrent_state,
+    // which gates the two state-precision pickers).
+    var memoryKnobs: (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool) {
         CatalogModel.memoryKnobs(forID: config.run.modelID)
     }
 
@@ -755,7 +756,7 @@ final class AppModel: ObservableObject {
                                              adopted: false, pickedInternalPort: picked)
                 // The engine's Host allow-list is its bind address plus loopback; a LAN client
                 // reaches this Mac by its LAN address, so name that address explicitly when LAN
-                // serving is on. The user's own allowed-hosts list (Settings pane) always rides —
+                // serving is on. The user's own allowed-hosts list (Serve tab) always rides —
                 // it is how a Docker container reaches the endpoint via host.docker.internal.
                 // Deduped so a hand-added LAN address is not passed twice.
                 var lanHosts: [String] = []

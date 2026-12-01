@@ -108,7 +108,7 @@ struct StockImport {
             case "--expert-memory": out.run.expertMemory = value; changes.append("expert memory → \(value)")
             case "--sparse-kv-memory": out.run.sparseKvMemory = value; changes.append("sparse-KV memory → \(value)")
             case "--no-webui" where value == "true": out.run.showWebUI = false; changes.append("built-in web chat off")
-            // Engine-wide network/cache flags surfaced by the Settings pane (schema 9). The list
+            // Engine-wide network/cache flags surfaced by the Serve tab (schema 9). The list
             // flags store one comma/whitespace-separated value, split the way stock's items() does.
             case "--allowed-host":
                 for host in listItems(value) where !out.run.allowedHosts.contains(host) {
@@ -120,6 +120,43 @@ struct StockImport {
                 }
             case "--max-cache-disk-writes": out.run.maxCacheDiskWrites = value; changes.append("daily write limit → \(value)")
             case "--cache-dir": out.run.cacheDir = value; changes.append("cache folder → \(value)")
+            // Schema-10 flags: stock's Server screen offers all of these, so a stock value that
+            // landed here must import rather than sit in the "Not imported" list. The five
+            // model-shape ones land on the live run fields and ride the imported model's
+            // profile (profileTouched below); the rest are server-wide.
+            case "--weights" where value == "original" || value == "auto":
+                out.run.weights = value; changes.append("weights load → \(value)")
+            case "--state-format" where value == "fp32" || value == "bf16":
+                out.run.stateFormat = value; changes.append("recurrent state → \(value)")
+            case "--cached-states" where value == "int8" || value == "exact":
+                out.run.cachedStates = value; changes.append("cached states → \(value)")
+            case "--activations" where value == "auto" || value == "bf16":
+                out.run.activations = value; changes.append("activations → \(value)")
+            case "--thinking-end-text":
+                out.run.thinkingEndText = value; changes.append("thinking end text → \(value)")
+            case "--sampling-default":
+                for item in listItems(value) where !out.run.samplingDefaults.contains(item) {
+                    out.run.samplingDefaults.append(item); changes.append("serve sampling default → \(item)")
+                }
+            case "--reasoning-effort":
+                // Stock does not offer the every-request override; tolerate it from a hand-edited
+                // domain. It wins over the default effort at launch (engine-mutually exclusive).
+                out.run.reasoningEffortOverride = value
+                changes.append("reasoning effort OVERRIDE (every request) → \(value)")
+            case "--chat-template-file":
+                out.run.chatTemplateFile = value; changes.append("chat template file → \(value)")
+            case "--max-request-size": out.run.maxRequestSize = value; changes.append("request size cap → \(value)")
+            case "--max-image-pixels": out.run.maxImagePixels = value; changes.append("image pixels cap → \(value)")
+            case "--request-timeout": out.run.requestTimeout = value; changes.append("request timeout → \(value)")
+            case "--shutdown-timeout": out.run.shutdownTimeout = value; changes.append("stop grace → \(value)")
+            case "--queue-size": out.run.queueSize = value; changes.append("queue limit → \(value)")
+            case "--max-concurrent-requests":
+                out.run.maxConcurrentRequests = value; changes.append("concurrency limit → \(value)")
+            case "--disable-ane" where value == "true": out.run.disableANE = true; changes.append("Neural Engine off")
+            case "--recalibrate-ane" where value == "true":
+                out.run.recalibrateANE = true; changes.append("recalibrate Neural Engine")
+            case "--allow-idle-sleep" where value == "true":
+                out.run.allowIdleSleep = true; changes.append("let the Mac sleep while answering")
             case "--api-key":
                 // Stock keeps the key in the macOS Keychain, not these options; if one ever lands
                 // here, skip it WITHOUT echoing the secret value onto the confirm sheet.
@@ -166,6 +203,11 @@ struct StockImport {
             || out.run.sparseKvMemory != base.run.sparseKvMemory
             || out.run.thinkingTokenBudget != base.run.thinkingTokenBudget
             || out.run.verifyRowsAll != base.run.verifyRowsAll
+            || out.run.weights != base.run.weights
+            || out.run.stateFormat != base.run.stateFormat
+            || out.run.cachedStates != base.run.cachedStates
+            || out.run.activations != base.run.activations
+            || out.run.thinkingEndText != base.run.thinkingEndText
             || out.sampling.reasoningEffort != base.sampling.reasoningEffort
         if !out.run.modelID.isEmpty, profileTouched {
             out.modelProfiles[out.run.modelID] = ModelProfile.snapshot(of: out)

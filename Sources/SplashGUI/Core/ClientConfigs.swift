@@ -1,6 +1,6 @@
 import Foundation
 
-// The coding clients the Provider tab writes configs for. The OpenCode shape mirrors the engine's
+// The coding clients the Serve tab writes configs for. The OpenCode shape mirrors the engine's
 // own connector (install/clients.py _opencode, engine 1.5.0, unchanged since 1.3.2); Claude Code
 // and Codex mirror _claude and _codex. Zed's shape is from its current docs.
 enum ProviderClient: String, CaseIterable, Identifiable {
@@ -11,6 +11,12 @@ enum ProviderClient: String, CaseIterable, Identifiable {
     case pi = "Pi"
 
     var id: String { rawValue }
+
+    // The client tabs/pickers list alphabetically by display name — one canonical order for
+    // every consumer, not the declaration order.
+    static var allCases: [ProviderClient] {
+        [opencode, zed, claudeCode, codex, pi].sorted { $0.rawValue < $1.rawValue }
+    }
 
     var tooltip: String {
         "The tool to write a config for. Each one gets the endpoint, the model, its context limit and the sampling below, in that tool's own format."

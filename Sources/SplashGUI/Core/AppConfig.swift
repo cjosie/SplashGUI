@@ -42,11 +42,32 @@ struct RunConfig: Codable, Equatable {
     // Report the served name in responses and /v1/models; off keeps the loaded model ID.
     var announceServedName: Bool = false
     // The arch-specific memory knobs: PLE and sparse-KV belong to Qwen3.8-Flash-Next GGUFs, expert
-    // slots to MoE rows. The Run tab shows only what the selected model has, and the launch path
+    // slots to MoE rows. The Model tab shows only what the selected model has, and the launch path
     // clears the rest, so a typed value never reaches a model without that memory.
     var pleMemory: String = ""
     var expertMemory: String = ""
     var sparseKvMemory: String = ""
+    // How this model's weights load (serve --weights): "original" as the files store it, "auto"
+    // lets the engine Q8_0 the BF16/F16 projections, experts and head. "original" is the engine
+    // default, so buildArguments passes the flag only on "auto". A property of the model's files,
+    // so it rides the profile.
+    var weights: String = "original"
+    // Recurrent-state precision of running requests (serve --state-format, fp32|bf16; bf16 halves
+    // each state). fp32 is the engine default → flag only on bf16. Needs a recurrent-state model;
+    // the Model tab gates the field on the engine fact and the launch path clears it otherwise.
+    var stateFormat: String = "fp32"
+    // Recurrent-state precision of SSD-cACHED states (serve --cached-states, int8|exact; exact
+    // restores bit-for-bit at more cache space). int8 is the engine default → flag only on exact.
+    // Same recurrent-state gate as stateFormat.
+    var cachedStates: String = "int8"
+    // Activation precision (serve --activations): "" = the engine's per-family default (bf16 for
+    // Inkling-2, auto elsewhere), auto rounds to 8-bit where the GPU is faster, bf16 keeps bf16
+    // for evaluations/parity. The engine default is a model fact, so this rides the profile.
+    var activations: String = ""
+    // Text that closes thinking when thinkingTokenBudget runs out (serve --thinking-end-text),
+    // e.g. a sentence turning to the answer then </think>. "" = the chat template's own close.
+    // Pairs with thinkingTokenBudget, so it rides the profile.
+    var thinkingEndText: String = ""
     // Engine-wide network and cache options (GLOBAL, not per-model — the opposite of the memory
     // knobs above). They describe the server, not a model, so they stay in RunConfig and never
     // ride into a ModelProfile. Each surfaces a 1.7.4 serve flag the app did not pass before.
@@ -69,6 +90,45 @@ struct RunConfig: Codable, Equatable {
     // (~/Library/Caches/Splash/prefix-cache). The engine refuses it without persistence, so
     // buildArguments passes it only when persistentCache is on.
     var cacheDir: String = ""
+    // ── Schema 10: the full-exposure pass. Every remaining 1.7.4 serve option, split by the
+    // (b)/(c) ownership rule: what describes a model rides the profile (weights, stateFormat,
+    // cachedStates, activations, thinkingEndText — below with the other per-model fields); what
+    // describes the server stays here.
+    // Serve-default sampling for requests that name none (repeatable --sampling-default
+    // NAME=VALUE; NAME is one of the engine's seven SAMPLING_FIELDS). Empty entries dropped at
+    // launch. Distinct from the app's SamplingDefaults, which are what THIS app sends per request.
+    var samplingDefaults: [String] = []
+    // The effort of EVERY request whatever it asks (serve --reasoning-effort). "" = off. The
+    // engine mutually excludes it with --default-reasoning-effort, so when this is set
+    // buildArguments suppresses the default-effort flag instead of letting the serve refuse to
+    // start. Unset leaves each request's own effort (or the default flag's).
+    var reasoningEffortOverride: String = ""
+    // A Jinja chat template that renders every request in place of the model's own, read once at
+    // serve start (serve --chat-template-file). Blank = the model's. A server-wide override, so
+    // it does not ride the profile — but it must be cleared with the rest when it goes blank.
+    var chatTemplateFile: String = ""
+    // HTTP request body cap (serve --max-request-size, e.g. 128M). Blank = engine default (128M).
+    var maxRequestSize: String = ""
+    // Most resized pixels per image (serve --max-image-pixels). Blank = engine default. Acts on
+    // vision models only; inert elsewhere, so it is not arch-gated.
+    var maxImagePixels: String = ""
+    // Time before a queued/in-flight request 504s (serve --request-timeout, e.g. 30m). Blank = none.
+    var requestTimeout: String = ""
+    // Grace for running requests on stop (serve --shutdown-timeout; seconds or s, max 15; 0/off
+    // ends at once). Blank = engine default (5s).
+    var shutdownTimeout: String = ""
+    // Requests admitted at once, running or waiting; more get 503 (serve --queue-size). Blank = 32.
+    var queueSize: String = ""
+    // Requests the engine runs at once, 1–8 (serve --max-concurrent-requests). Blank = 4.
+    var maxConcurrentRequests: String = ""
+    // Prefill on the GPU alone (serve --disable-ane). Acts on dense models' long prompts only;
+    // inert elsewhere. The engine refuses it together with recalibrateANE.
+    var disableANE: Bool = false
+    // Recalibrate the ANE's share of long prompts at this start instead of the kept one
+    // (serve --recalibrate-ane). buildArguments drops it when disableANE is on.
+    var recalibrateANE: Bool = false
+    // Let the Mac sleep while requests run (serve --allow-idle-sleep). Off keeps it awake.
+    var allowIdleSleep: Bool = false
     var schemaVersion: Int? = 6
 
     // The memberwise initializer goes away with any custom initializer; defaults below back missing keys.
@@ -83,6 +143,10 @@ struct RunConfig: Codable, Equatable {
         case idleRelease, persistentCache, offline, thinkingTokenBudget, verifyRowsAll
         case servedModelName, announceServedName, pleMemory, expertMemory, sparseKvMemory
         case allowedHosts, allowedOrigins, apiKey, maxCacheDiskWrites, cacheDir
+        case samplingDefaults, reasoningEffortOverride, chatTemplateFile
+        case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout
+        case queueSize, maxConcurrentRequests, disableANE, recalibrateANE, allowIdleSleep
+        case weights, stateFormat, cachedStates, activations, thinkingEndText
         case schemaVersion
     }
 
@@ -119,6 +183,25 @@ struct RunConfig: Codable, Equatable {
         maxCacheDiskWrites = try c.decodeIfPresent(String.self, forKey: .maxCacheDiskWrites)
             ?? d.maxCacheDiskWrites
         cacheDir = try c.decodeIfPresent(String.self, forKey: .cacheDir) ?? d.cacheDir
+        samplingDefaults = try c.decodeIfPresent([String].self, forKey: .samplingDefaults) ?? d.samplingDefaults
+        reasoningEffortOverride = try c.decodeIfPresent(String.self, forKey: .reasoningEffortOverride)
+            ?? d.reasoningEffortOverride
+        chatTemplateFile = try c.decodeIfPresent(String.self, forKey: .chatTemplateFile) ?? d.chatTemplateFile
+        maxRequestSize = try c.decodeIfPresent(String.self, forKey: .maxRequestSize) ?? d.maxRequestSize
+        maxImagePixels = try c.decodeIfPresent(String.self, forKey: .maxImagePixels) ?? d.maxImagePixels
+        requestTimeout = try c.decodeIfPresent(String.self, forKey: .requestTimeout) ?? d.requestTimeout
+        shutdownTimeout = try c.decodeIfPresent(String.self, forKey: .shutdownTimeout) ?? d.shutdownTimeout
+        queueSize = try c.decodeIfPresent(String.self, forKey: .queueSize) ?? d.queueSize
+        maxConcurrentRequests = try c.decodeIfPresent(String.self, forKey: .maxConcurrentRequests)
+            ?? d.maxConcurrentRequests
+        disableANE = try c.decodeIfPresent(Bool.self, forKey: .disableANE) ?? d.disableANE
+        recalibrateANE = try c.decodeIfPresent(Bool.self, forKey: .recalibrateANE) ?? d.recalibrateANE
+        allowIdleSleep = try c.decodeIfPresent(Bool.self, forKey: .allowIdleSleep) ?? d.allowIdleSleep
+        weights = try c.decodeIfPresent(String.self, forKey: .weights) ?? d.weights
+        stateFormat = try c.decodeIfPresent(String.self, forKey: .stateFormat) ?? d.stateFormat
+        cachedStates = try c.decodeIfPresent(String.self, forKey: .cachedStates) ?? d.cachedStates
+        activations = try c.decodeIfPresent(String.self, forKey: .activations) ?? d.activations
+        thinkingEndText = try c.decodeIfPresent(String.self, forKey: .thinkingEndText) ?? d.thinkingEndText
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? d.schemaVersion
     }
 
@@ -158,11 +241,14 @@ struct RunConfig: Codable, Equatable {
 
     // Launch-copy policy: memory knobs the selected arch lacks are dropped, so the engine never
     // sees them for a model that cannot use them. The saved config keeps the typed values.
+    // The schema-10 state precisions join the clear: without a recurrent state the engine's own
+    // defaults are what a model runs, so the fields reset to those rather than ride as no-ops.
     mutating func clearingUnsupportedMemoryKnobs(forModelID id: String) {
         let k = CatalogModel.memoryKnobs(forID: id)
         if !k.ple { pleMemory = "" }
         if !k.expert { expertMemory = "" }
         if !k.sparseKv { sparseKvMemory = "" }
+        if !k.state { stateFormat = "fp32"; cachedStates = "int8" }
     }
 }
 
@@ -243,6 +329,13 @@ struct ModelProfile: Codable, Equatable {
     var sparseKvMemory: String = ""
     var thinkingTokenBudget: String = ""
     var verifyRowsAll: Bool = false
+    // Schema-10 model-shape fields (see RunConfig for what each flag means): how the weights
+    // load, the two recurrent-state precisions, activation precision, and the thinking-end text.
+    var weights: String = "original"
+    var stateFormat: String = "fp32"
+    var cachedStates: String = "int8"
+    var activations: String = ""
+    var thinkingEndText: String = ""
 
     // Tolerant decoder (the Codable trap): profiles saved before `auto` existed must decode
     // with it at its default, not throw — a nested failure drops the whole config to factory.
@@ -252,7 +345,9 @@ struct ModelProfile: Codable, Equatable {
          maxMemory: String, kvFormat: String, languageOnly: Bool,
          servedModelName: String, announceServedName: Bool,
          pleMemory: String, expertMemory: String, sparseKvMemory: String,
-         thinkingTokenBudget: String, verifyRowsAll: Bool) {
+         thinkingTokenBudget: String, verifyRowsAll: Bool,
+         weights: String, stateFormat: String, cachedStates: String,
+         activations: String, thinkingEndText: String) {
         self.sampling = sampling
         self.auto = auto
         self.maxContext = maxContext
@@ -266,12 +361,18 @@ struct ModelProfile: Codable, Equatable {
         self.sparseKvMemory = sparseKvMemory
         self.thinkingTokenBudget = thinkingTokenBudget
         self.verifyRowsAll = verifyRowsAll
+        self.weights = weights
+        self.stateFormat = stateFormat
+        self.cachedStates = cachedStates
+        self.activations = activations
+        self.thinkingEndText = thinkingEndText
     }
 
     enum CodingKeys: String, CodingKey {
         case sampling, auto, maxContext, maxMemory, kvFormat, languageOnly
         case servedModelName, announceServedName
         case pleMemory, expertMemory, sparseKvMemory, thinkingTokenBudget, verifyRowsAll
+        case weights, stateFormat, cachedStates, activations, thinkingEndText
     }
 
     init(from decoder: Decoder) throws {
@@ -290,6 +391,11 @@ struct ModelProfile: Codable, Equatable {
         sparseKvMemory = try c.decodeIfPresent(String.self, forKey: .sparseKvMemory) ?? d.sparseKvMemory
         thinkingTokenBudget = try c.decodeIfPresent(String.self, forKey: .thinkingTokenBudget) ?? d.thinkingTokenBudget
         verifyRowsAll = try c.decodeIfPresent(Bool.self, forKey: .verifyRowsAll) ?? d.verifyRowsAll
+        weights = try c.decodeIfPresent(String.self, forKey: .weights) ?? d.weights
+        stateFormat = try c.decodeIfPresent(String.self, forKey: .stateFormat) ?? d.stateFormat
+        cachedStates = try c.decodeIfPresent(String.self, forKey: .cachedStates) ?? d.cachedStates
+        activations = try c.decodeIfPresent(String.self, forKey: .activations) ?? d.activations
+        thinkingEndText = try c.decodeIfPresent(String.self, forKey: .thinkingEndText) ?? d.thinkingEndText
     }
 
     // Snapshot of the live settings, for archiving the model you are switching away from.
@@ -304,7 +410,12 @@ struct ModelProfile: Codable, Equatable {
                      expertMemory: config.run.expertMemory,
                      sparseKvMemory: config.run.sparseKvMemory,
                      thinkingTokenBudget: config.run.thinkingTokenBudget,
-                     verifyRowsAll: config.run.verifyRowsAll)
+                     verifyRowsAll: config.run.verifyRowsAll,
+                     weights: config.run.weights,
+                     stateFormat: config.run.stateFormat,
+                     cachedStates: config.run.cachedStates,
+                     activations: config.run.activations,
+                     thinkingEndText: config.run.thinkingEndText)
     }
 }
 
@@ -531,6 +642,11 @@ struct AppConfig: Codable, Equatable {
         run.sparseKvMemory = profile.sparseKvMemory
         run.thinkingTokenBudget = profile.thinkingTokenBudget
         run.verifyRowsAll = profile.verifyRowsAll
+        run.weights = profile.weights
+        run.stateFormat = profile.stateFormat
+        run.cachedStates = profile.cachedStates
+        run.activations = profile.activations
+        run.thinkingEndText = profile.thinkingEndText
         run.defaultReasoningEffort = profile.sampling.reasoningEffort
     }
 }
@@ -581,11 +697,15 @@ struct CatalogModel: Identifiable, Equatable {
     // Which arch-specific serve memory knobs this row's model actually has, kept equal to the
     // engine's arch-derived facts (experts = a MoE layout, held by the A3B / Flash-Next / Flint /
     // Inkling / Ornith rows; ple_table and sparse_kv = a Flash-Next layout). The harness drift-
-    // guard checks these against `splash families` via `family` below. The Run tab shows a knob
+    // guard checks these against `splash families` via `family` below. The Model tab shows a knob
     // only where its row (or the typed-ID heuristics below) says true.
     var supportsPleMemory: Bool = false
     var supportsExpertMemory: Bool = false
     var supportsSparseKvMemory: Bool = false
+    // The family has a recurrent (GDN) state — the engine's recurrent_state fact — which
+    // --state-format and --cached-states act on. The harness drift-guard checks it against
+    // `splash families` like the three above.
+    var supportsRecurrentState: Bool = false
     // The engine's family name for this row (install/families.py FAMILIES). The profile-test
     // harness runs `splash families` and asserts the three supports* facts above equal the
     // engine's fact for this family, so they are the engine's truth, not a name guess. Empty for
@@ -599,15 +719,16 @@ struct CatalogModel: Identifiable, Equatable {
     // for a model that lacks them, so a wrong knob degrades quietly until the model is installed
     // and its family is known. No engine installed: catalog rows fall back to their curated facts
     // (harness-asserted equal to the engine's), and an unknown typed ID still shows all knobs.
-    static func memoryKnobs(forID id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool) {
+    static func memoryKnobs(forID id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool) {
         let facts = EngineFacts.families()
         if let family = EngineFacts.installedFamily(forModelID: id), let knobs = facts[family] {
             return knobs
         }
         if let e = catalog.first(where: { $0.id == id }) {
-            return facts[e.family] ?? (e.supportsPleMemory, e.supportsExpertMemory, e.supportsSparseKvMemory)
+            return facts[e.family] ?? (e.supportsPleMemory, e.supportsExpertMemory,
+                                       e.supportsSparseKvMemory, e.supportsRecurrentState)
         }
-        return (true, true, true)
+        return (true, true, true, true)
     }
 
     // Every level Splash's API accepts. A model's supportedEfforts filters this list.
@@ -660,44 +781,44 @@ struct CatalogModel: Identifiable, Equatable {
         CatalogModel(id: "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M", label: "Qwen3.6-35B-A3B Q4_K_M",
                      note: "for 36 GB Macs · 24 GB download · Fast all-rounder",
                      approxBytes: 24_000_000_000, memoryGB: 36, supportsExpertMemory: true,
-                     family: "Qwen3.6-35B-A3B"),
+                     supportsRecurrentState: true, family: "Qwen3.6-35B-A3B"),
         CatalogModel(id: "mlx-community/Qwen3.6-35B-A3B-4bit", label: "Qwen3.6-35B-A3B MLX 4-bit",
                      note: "for 36 GB Macs · 21 GB download · Fast all-rounder",
                      approxBytes: 21_000_000_000, memoryGB: 36, supportsExpertMemory: true,
-                     family: "Qwen3.6-35B-A3B"),
+                     supportsRecurrentState: true, family: "Qwen3.6-35B-A3B"),
         CatalogModel(id: "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q2_K_XL", label: "Qwen3.6-35B-A3B Q2_K_XL",
                      note: "for 24 GB Macs · 14 GB download · Fast all-rounder",
                      approxBytes: 14_000_000_000, memoryGB: 24, supportsExpertMemory: true,
-                     family: "Qwen3.6-35B-A3B"),
+                     supportsRecurrentState: true, family: "Qwen3.6-35B-A3B"),
         CatalogModel(id: "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", label: "Qwen3.8-27B Q4_K_M",
                      note: "for 36 GB Macs · 21 GB download · Strongest at this size, slower",
                      approxBytes: 21_000_000_000, memoryGB: 36, qwen27BArch: true,
-                     family: "Qwen3.8-27B"),
+                     supportsRecurrentState: true, family: "Qwen3.8-27B"),
         CatalogModel(id: "mlx-community/Qwen3.8-27B-4bit", label: "Qwen3.8-27B MLX 4-bit",
                      note: "for 36 GB Macs · 20 GB download · Strongest at this size, slower",
                      approxBytes: 20_000_000_000, memoryGB: 36, qwen27BArch: true,
-                     family: "Qwen3.8-27B"),
+                     supportsRecurrentState: true, family: "Qwen3.8-27B"),
         CatalogModel(id: "unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS", label: "Qwen3.8-27B IQ3_XXS",
                      note: "for 24 GB Macs · 16 GB download · Strongest at this size, slower",
                      approxBytes: 16_000_000_000, memoryGB: 24, revision: "4ca720788d1e01f1bff70c033e0d0028fd02e502",
                      targetFile: "Qwen3.8-27B-UD-IQ3_XXS.gguf",
                      sha256: "c0b7c3038681ed2e3040456c1dd45f9858b6c2290bed172c70388a94874f3eee",
-                     qwen27BArch: true, family: "Qwen3.8-27B"),
+                     qwen27BArch: true, supportsRecurrentState: true, family: "Qwen3.8-27B"),
         CatalogModel(id: "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_S", label: "Qwen3.8-Flash-Next IQ3_S",
                      note: "for 96 GB Macs · 86 GB download · Most capable",
                      approxBytes: 86_000_000_000, memoryGB: 96,
                      supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
-                     family: "Qwen3.8-Flash-Next"),
+                     supportsRecurrentState: true, family: "Qwen3.8-Flash-Next"),
         CatalogModel(id: "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Q2_0", label: "Qwen3.8-Flash-Next Q2_0",
                      note: "for 64 GB Macs · 69 GB download · Most capable",
                      approxBytes: 69_000_000_000, memoryGB: 64,
                      supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
-                     family: "Qwen3.8-Flash-Next"),
+                     supportsRecurrentState: true, family: "Qwen3.8-Flash-Next"),
         CatalogModel(id: "mlx-community/Qwen3.8-Flash-Next-4bit", label: "Qwen3.8-Flash-Next MLX 4-bit",
                      note: "for 96 GB Macs · 113 GB download · Most capable",
                      approxBytes: 113_000_000_000, memoryGB: 96,
                      supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
-                     family: "Qwen3.8-Flash-Next"),
+                     supportsRecurrentState: true, family: "Qwen3.8-Flash-Next"),
         CatalogModel(id: "unsloth/flint-GGUF:UD-Q4_K_XL", label: "Flint Q4_K_XL",
                      note: "for 48 GB Macs · 26 GB download · Text only",
                      approxBytes: 26_000_000_000, memoryGB: 48, supportsExpertMemory: true,
@@ -721,11 +842,11 @@ struct CatalogModel: Identifiable, Equatable {
         CatalogModel(id: "unsloth/Ornith-1.5-122B-GGUF:UD-Q4_K_XL", label: "Ornith-1.5-122B Q4_K_XL",
                      note: "for 128 GB Macs · 82 GB download · Largest model",
                      approxBytes: 82_000_000_000, memoryGB: 128, supportsExpertMemory: true,
-                     family: "Qwen3.5-122B-A10B"),
+                     supportsRecurrentState: true, family: "Qwen3.5-122B-A10B"),
         CatalogModel(id: "ornith-ai/Ornith-1.5-122B-MLX-4bit", label: "Ornith-1.5-122B MLX 4-bit",
                      note: "for 128 GB Macs · 71 GB download · Largest model",
                      approxBytes: 71_000_000_000, memoryGB: 128, supportsExpertMemory: true,
-                     family: "Qwen3.5-122B-A10B"),
+                     supportsRecurrentState: true, family: "Qwen3.5-122B-A10B"),
         CatalogModel(id: "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0", label: "Bonsai 2 27B (PQ2_0)",
                      note: "for 24 GB Macs · 12 GB download · Smallest download",
                      approxBytes: 12_000_000_000, memoryGB: 24, revision: "b072e1d3b35a0a630cece372c2127528e0994386",
@@ -733,7 +854,8 @@ struct CatalogModel: Identifiable, Equatable {
                      sha256: "3907dc1658db1f78a9826bf8d5bcb8dc65db0d466388937af57f2294fae62ec1",
                      cardMinP: 0.05,
                      supportedEfforts: ["none", "minimal", "medium", "high", "xhigh", "max"],
-                     cardEffortNote: "Card: thinking by default at xhigh effort; medium for shorter answers; `low` is NOT supported (it behaves like xhigh). The card also recommends min_p 0.05 in thinking mode, which the sampling fields carry."),
+                     cardEffortNote: "Card: thinking by default at xhigh effort; medium for shorter answers; `low` is NOT supported (it behaves like xhigh). The card also recommends min_p 0.05 in thinking mode, which the sampling fields carry.",
+                     supportsRecurrentState: true),
         CatalogModel(id: "custom", label: "Custom…", note: "owner/repo[:variant]")
     ]
 }
@@ -854,11 +976,17 @@ final class ConfigStore {
             cfg.run.schemaVersion = 8
         }
         if (cfg.run.schemaVersion ?? 1) < 9 {
-            // The Settings pane surfaces engine-wide network/cache flags (allowed-hosts list,
+            // The Serve/Engine tabs surface engine-wide network/cache/ANE flags (allowed-hosts list,
             // allowed-origins, api-key, max-cache-disk-writes, cache-dir). All are additive with
             // empty defaults that the tolerant decoder already back-fills, so no value needs
             // rewriting — this step only records that a ≥9 build has seen the config.
             cfg.run.schemaVersion = 9
+        }
+        if (cfg.run.schemaVersion ?? 1) < 10 {
+            // The full-exposure pass surfaces the last 17 serve options. All are additive with
+            // defaults that match the engine's own (the tolerant decoder back-fills them), so no
+            // value needs rewriting — this step only records that a ≥10 build has seen the config.
+            cfg.run.schemaVersion = 10
         }
     }
 

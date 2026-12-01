@@ -250,9 +250,6 @@ final class SplashServer {
         if abs(config.decodeShare - 0.5) > 0.001 {
             args += ["--decode-share", String(format: "%.2f", config.decodeShare)]
         }
-        if let effort = config.defaultReasoningEffort, !effort.isEmpty {
-            args += ["--default-reasoning-effort", effort]
-        }
         if config.offline { args += ["--offline"] }
         if !config.thinkingTokenBudget.isEmpty {
             args += ["--thinking-token-budget", config.thinkingTokenBudget]
@@ -266,7 +263,7 @@ final class SplashServer {
         if !config.pleMemory.isEmpty { args += ["--ple-memory", config.pleMemory] }
         if !config.expertMemory.isEmpty { args += ["--expert-memory", config.expertMemory] }
         if !config.sparseKvMemory.isEmpty { args += ["--sparse-kv-memory", config.sparseKvMemory] }
-        // Engine-wide network/cache flags surfaced by the Settings pane. apiKey is deliberately
+        // Engine-wide network/cache flags surfaced by the Serve and Engine tabs. apiKey is deliberately
         // absent here — it goes to the child environment in launch(), never on argv.
         // --allowed-origin is repeatable, like --allowed-host; empty entries are dropped.
         for origin in config.allowedOrigins where !origin.isEmpty {
@@ -281,6 +278,46 @@ final class SplashServer {
         if !config.cacheDir.isEmpty, config.persistentCache {
             args += ["--cache-dir", config.cacheDir]
         }
+        // ── Schema-10 full-exposure flags. Model-shape ones first; the launch path already
+        // cleared the state precisions for a model without a recurrent state.
+        // "original" is the engine's default; "auto" is the only other choice and is meaningful
+        // here, so this compares to the default rather than using isAuto.
+        if !config.weights.isEmpty, config.weights != "original" {
+            args += ["--weights", config.weights]
+        }
+        if config.stateFormat != "fp32" { args += ["--state-format", config.stateFormat] }
+        if config.cachedStates != "int8" { args += ["--cached-states", config.cachedStates] }
+        if !config.activations.isEmpty { args += ["--activations", config.activations] }
+        if !config.thinkingEndText.isEmpty {
+            args += ["--thinking-end-text", config.thinkingEndText]
+        }
+        // --reasoning-effort (every request) and --default-reasoning-effort (requests that name
+        // none) are mutually exclusive in the engine: the override wins and the default flag
+        // stays home, so a serve never refuses to start over a settings combination.
+        if !config.reasoningEffortOverride.isEmpty {
+            args += ["--reasoning-effort", config.reasoningEffortOverride]
+        } else if let effort = config.defaultReasoningEffort, !effort.isEmpty {
+            args += ["--default-reasoning-effort", effort]
+        }
+        for item in config.samplingDefaults where !item.isEmpty {
+            args += ["--sampling-default", item]
+        }
+        if !config.chatTemplateFile.isEmpty {
+            args += ["--chat-template-file", config.chatTemplateFile]
+        }
+        if !config.maxRequestSize.isEmpty { args += ["--max-request-size", config.maxRequestSize] }
+        if !config.maxImagePixels.isEmpty { args += ["--max-image-pixels", config.maxImagePixels] }
+        if !config.requestTimeout.isEmpty { args += ["--request-timeout", config.requestTimeout] }
+        if !config.shutdownTimeout.isEmpty { args += ["--shutdown-timeout", config.shutdownTimeout] }
+        if !config.queueSize.isEmpty { args += ["--queue-size", config.queueSize] }
+        if !config.maxConcurrentRequests.isEmpty {
+            args += ["--max-concurrent-requests", config.maxConcurrentRequests]
+        }
+        // The engine refuses --recalibrate-ane together with --disable-ane (recalibrating a
+        // turned-off ANE is nothing), so the recalibration drops when the off switch is on.
+        if config.disableANE { args += ["--disable-ane"] }
+        if config.recalibrateANE, !config.disableANE { args += ["--recalibrate-ane"] }
+        if config.allowIdleSleep { args += ["--allow-idle-sleep"] }
         return args
     }
 }
@@ -291,7 +328,7 @@ enum ServerError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingExecutable:
-            return "Splash engine is not installed yet. Use the Run tab to download it."
+            return "Splash engine is not installed yet. Use the Engine tab to install it."
         }
     }
 }
