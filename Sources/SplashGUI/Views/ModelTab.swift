@@ -1,7 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct RunTab: View {
+// The Model tab: which model this Mac serves and everything that IS the model — sizing, KV and
+// state precisions, memory knobs, thinking, verification. Tab flow: Engine → Model → Serve →
+// Start (toolbar). Server-wide behavior lives on the Serve tab; engine/SSD/ANE on the Engine tab.
+struct ModelTab: View {
     @EnvironmentObject var model: AppModel
     @State private var showAddLocal = false
     @State private var importStatus: String?
@@ -10,7 +13,7 @@ struct RunTab: View {
         // The server controls (Start/Stop, port, chips, context slot) live in the custom
         // title bar — see ServerToolbarControls in StatusWidgets.swift + RootView.titleBar.
         SettingsPage {
-            SettingsSection("Model & Server") {
+            SettingsSection("Model") {
                 if model.stockSplashAvailable {
                     HStack(spacing: 8) {
                         Button("Import settings from Splash…") { confirmStockImport() }
@@ -26,12 +29,8 @@ struct RunTab: View {
                         Spacer()
                     }
                 }
-                HStack(alignment: .top, spacing: 28) {
-                    modelColumn
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    serverColumn
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                modelColumn
+                    .frame(maxWidth: 640, alignment: .leading)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -98,8 +97,8 @@ struct RunTab: View {
             LabeledField("Max memory", autoAwareText($model.config.run.maxMemory, model.autoMemoryText), width: 120)
                 .disabled(model.config.run.auto)
                 .help("Cap on Metal allocations, e.g. 28G. Lower it to leave room for other GPU work. With Auto on, the app uses this Mac's GPU memory ceiling: \(MachineInfo.gb(MachineInfo.metalMaxWorkingSet)) here, of \(MachineInfo.gb(MachineInfo.physicalRAM)) physical RAM (recommendedMaxWorkingSetSize).")
-            // The SSD cache (size, persistence, write limit, folder) lives in the Settings pane
-            // now; Auto still sizes it and the Settings field greys with Auto.
+            // The SSD cache (size, persistence, write limit, folder) lives on the Engine tab;
+            // Auto still sizes it and the Engine tab's field greys with Auto.
             HStack(spacing: 6) {
                 Text("KV cache")
                     .lineLimit(1)
@@ -114,8 +113,22 @@ struct RunTab: View {
                 .disabled(model.config.run.auto)
                 .help("KV cache precision. BF16 is fastest at long contexts and exact; INT8 halves KV memory for RAM-constrained machines, but slows decode at depth and can cost accuracy (4-bit KV exists in Splash but is not offered here). With Auto on, the app picks BF16 and only drops to INT8 when BF16 would leave under a 32K window. Restart to apply.")
             }
+            // Schema-10 model-shape pickers. Each shows the engine's own default as the first
+            // segment; at that value nothing is passed on the command line.
+            pickerRow("Weights", $model.config.run.weights, options: [("original", "original"), ("auto", "auto")])
+                .help("How this model's weights load (serve --weights). Original: weights load exactly as on-disk. Auto: BF16/F16 are loaded at Q8_0 — about half their memory and the bytes a token reads. Smaller tensors and MXFP8 tensors are left alone. Restart to apply.")
+            if model.memoryKnobs.state {
+                pickerRow("Recurrent state", $model.config.run.stateFormat, options: [("fp32", "fp32"), ("bf16", "bf16")])
+                    .help("Storage precision of the running requests' recurrent state (serve --state-format). bf16 halves each state's memory; cached states store int8 codes in either format unless Cached state below says exact. Restart to apply.")
+                pickerRow("Cached state", $model.config.run.cachedStates, options: [("int8", "int8"), ("exact", "exact")])
+                    .help("Storage precision of the SSD-cached recurrent states (serve --cached-states). int8 takes about a quarter of an fp32 state, and a restored state can differ at near ties; exact keeps the Recurrent state format's own, so a restore is bit-for-bit. Restart to apply.")
+            }
+            pickerRow("Activations", $model.config.run.activations, options: [("engine default", ""), ("auto", "auto"), ("bf16", "bf16")])
+                .help("Activation precision (serve --activations). engine default: the model's own — bf16 for Inkling-2, auto for every other model, where auto rounds activations to 8 bits on the GPUs that multiply twice as fast that way (M5 and later). bf16 keeps every activation bf16, for evaluations and bf16 parity. Restart to apply.")
             LabeledField("Thinking budget", $model.config.run.thinkingTokenBudget, width: 150)
                 .help("Thinking tokens for requests that set no budget of their own, e.g. 16384; when it runs out the thinking closes and the answer follows. Blank means no cap (the engine default). Restart to apply.")
+            LabeledField("Thinking end text", $model.config.run.thinkingEndText, width: 220, prompt: "engine default")
+                .help("Text that ends thinking where the thinking budget runs out (serve --thinking-end-text), e.g. a sentence that turns to the answer, then </think> as its last token. Blank leaves the close the model's chat template writes. Restart to apply.")
             if model.memoryKnobs.ple {
                 LabeledField("PLE memory", $model.config.run.pleMemory, width: 120)
                     .help("RAM held for the PLE n-gram table of a Qwen3.8-Flash-Next GGUF, e.g. 2G; the rest streams from the SSD. Blank leaves it to the engine, which streams when RAM cannot hold the whole table. Restart to apply.")
@@ -130,6 +143,27 @@ struct RunTab: View {
             }
             Toggle("Verify all draft rows", isOn: $model.config.run.verifyRowsAll)
                 .help("Decode-verify every row of each draft block instead of a learned subset. A MoE model's greedy and seeded outputs then repeat run to run, like a dense model's; the full check costs some decode speed. Off leaves it to the engine. Restart to apply.")
+            Toggle("Language only (skip vision)", isOn: $model.config.run.languageOnly)
+                .help("Serve text only: skips loading the vision projector, saving memory. Restart to apply.")
+        }
+    }
+
+    // A label + segmented picker row (the schema-10 format pickers). `options` pairs display
+    // text with the value stored; the stored value equal to the engine's default emits no flag.
+    private func pickerRow(_ title: String, _ selection: Binding<String>, options: [(String, String)]) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Picker(title, selection: selection) {
+                ForEach(options, id: \.1) { text, value in
+                    Text(text).tag(value)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            Spacer()
         }
     }
 
@@ -285,74 +319,6 @@ struct RunTab: View {
         return (true, text)
     }
 
-    private var serverColumn: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Served name leads the server column: it names the endpoint, next to the port
-            // field in the title bar above.
-            LabeledField("Served name", $model.config.run.servedModelName, width: 120)
-                .help("An additional model name the API answers to, e.g. qwen27, so client configs stay short and stable across quants. The Provider tab writes it in place of the full Hub ID; /status keeps reporting the loaded model ID. Every model keeps its own name. Restart to apply.")
-            Toggle("Report served name in responses", isOn: $model.config.run.announceServedName)
-                .disabled(model.config.run.servedModelName.isEmpty)
-                .help("Responses report the served name and /v1/models lists it first; off (the engine default) they report the loaded model ID. Needs a served name. Restart to apply.")
-            LabeledField("Idle release", $model.config.run.idleRelease, width: 120)
-                .help("How long the engine keeps its memory wired without a request: a duration such as 30m or 2h, or off. The engine's own default is 10m, after which the next request pays a weight restore and a slower first prefill. off keeps the weights resident until POST /v1/memory/release.")
-            SliderNumberField(
-                label: "Decode share",
-                value: $model.config.run.decodeShare,
-                range: 0...1, step: 0.05, digits: 2
-            )
-            .help("When a long prompt prefills while other requests decode, each prefill slice owes this fraction of its own duration to the decoding lanes. 0.5 default; higher keeps in-flight outputs fast at the cost of the new prompt's TTFT; 0 alternates one command each. Only matters under concurrency.")
-            HStack(spacing: 6) {
-                Text("Default reasoning effort")
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                Picker("Default reasoning effort", selection: model.reasoningEffortBinding) {
-                    Text("model default").tag(String?.none)
-                    ForEach(model.supportedEfforts, id: \.self) { e in
-                        Text(e).tag(String?.some(e))
-                    }
-                }
-                .labelsHidden()
-                .fixedSize()
-                .help("The effort Splash uses for requests that don't set one, such as the web chat on Default or OpenCode with no variant picked. Clients that ask for an effort get what they ask for, and Anthropic-style clients like Claude Code always say. Restart to apply.")
-                Spacer()
-            }
-            Toggle("Language only (skip vision)", isOn: $model.config.run.languageOnly)
-                .help("Serve text only: skips loading the vision projector, saving memory. Restart to apply.")
-            HStack(spacing: 6) {
-                Toggle("Built-in web chat page", isOn: $model.config.run.showWebUI)
-                    .help("Serve Splash's built-in chat page at the server URL.")
-                // The button only shows when the page is served (--no-webui means no URL to open).
-                if model.config.run.showWebUI, model.phase == .ready {
-                    Button("Open built-in chat") { openWebChat() }
-                }
-                Spacer()
-            }
-            Toggle("Serve on LAN", isOn: $model.config.run.lanAccess)
-                .help("Let other machines on your network connect: the server binds every network interface instead of this Mac only. Restart to apply. Without an API key (Settings), anyone on the network can use the model and the chat page. macOS may ask you to allow incoming connections for the Splash engine. This Mac keeps connecting over 127.0.0.1 either way.")
-            if model.config.run.lanAccess {
-                HStack(spacing: 6) {
-                    Text("Other machines connect to")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("http://" + (MachineInfo.lanIPv4Address ?? "no leased address") + ":"
-                         + String(model.config.run.port) + "/v1")
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                    Spacer()
-                }
-            }
-            Toggle("Serve offline (skip Hub check)", isOn: $model.config.run.offline)
-                .help("Start without contacting Hugging Face: the model loads straight from the local cache. Use it on a plane or when the Hub is unreachable; a model that has never been downloaded cannot start this way. Restart to apply.")
-        }
-    }
-
-    private func openWebChat() {
-        if let url = URL(string: "http://127.0.0.1:" + String(model.config.run.port)) {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
     // While Auto is on the field shows Auto's value and swallows edits (it is disabled — this
     // binding just keeps the typed value untouched underneath).
     private func autoAwareText(_ typed: Binding<String>, _ autoValue: String) -> Binding<String> {
@@ -502,7 +468,7 @@ struct AddLocalModelSheet: View {
     private var statusLine: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !path.isEmpty {
-                let status = RunTab.localStatus(SavedModel(id: apiID, label: label, path: path, mmproj: mmproj))
+                let status = ModelTab.localStatus(SavedModel(id: apiID, label: label, path: path, mmproj: mmproj))
                 Text(status.text)
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(status.ok ? Color.secondary : Color.red)
@@ -513,7 +479,7 @@ struct AddLocalModelSheet: View {
                     .foregroundStyle(.red)
             }
             if !mmproj.isEmpty, model.config.run.languageOnly {
-                Text("Language only is on, which refuses a projector — turn it off on the Run tab or detach it.")
+                Text("Language only is on, which refuses a projector — turn it off on the Model tab or detach it.")
                     .font(.caption)
                     .foregroundStyle(.red)
             }

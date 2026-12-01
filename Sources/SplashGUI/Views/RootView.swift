@@ -46,28 +46,28 @@ struct SplashGUIApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)
 
-        // Engine-wide / session settings off the Run tab (see AppSettingsView). macOS wires ⌘,
-        // into the app menu automatically; the title-bar gear opens the same scene.
-        Settings {
-            AppSettingsView()
-                .environmentObject(model)
-        }
+        // No separate Settings scene: engine-wide options live on the app's own Engine tab —
+        // the tab flow (Engine → Model → Serve) is the single place configuration happens.
     }
 }
 
 struct RootView: View {
+    // The setup flow reads top-down: choose and update the engine, pick and tune the model,
+    // shape how it serves — then Start, which is always in the title bar.
     enum Section: String, CaseIterable, Identifiable {
-        case run = "Run"
+        case engine = "Engine"
+        case model = "Model"
+        case serve = "Serve"
         case logging = "Logging"
-        case provider = "Provider"
         case status = "Status"
 
         var id: String { rawValue }
 
         var icon: String {
             switch self {
-            case .run: return "server.rack"
-            case .provider: return "powerplug"
+            case .engine: return "cpu"
+            case .model: return "cube"
+            case .serve: return "server.rack"
             case .status: return "gauge"
             case .logging: return "doc.text.magnifyingglass"
             }
@@ -75,7 +75,7 @@ struct RootView: View {
     }
 
     @EnvironmentObject var model: AppModel
-    @State private var section: Section = .run
+    @State private var section: Section = .model
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
@@ -88,12 +88,16 @@ struct RootView: View {
                     }
                 }
                 .listStyle(.sidebar)
-                .navigationSplitViewColumnWidth(180)
+                // Pinned tight to the longest label ("Logging"): a single ideal width still
+                // let the column drift a few points when switching tabs. min/ideal/max hold it
+                // exactly.
+                .navigationSplitViewColumnWidth(min: 140, ideal: 140, max: 140)
             } detail: {
                 Group {
                     switch section {
-                    case .run: RunTab()
-                    case .provider: ProviderTab()
+                    case .engine: EngineTab()
+                    case .model: ModelTab()
+                    case .serve: ServeTab()
                     case .status: StatusTab()
                     case .logging: LoggingTab()
                     }
@@ -112,10 +116,10 @@ struct RootView: View {
     // strip draggable like a real title bar.
     private var titleBar: some View {
         HStack(spacing: 0) {
-            // Traffic lights + the sidebar toggle live in the strip over the 180pt sidebar;
+            // Traffic lights + the sidebar toggle live in the strip over the 140pt sidebar;
             // the server controls belong to the detail column, as they did under .toolbar.
             Color.clear
-                .frame(width: 192)
+                .frame(width: 152)
             ServerToolbarControls()
                 .frame(maxWidth: .infinity)
         }
@@ -196,7 +200,7 @@ private struct WindowDragArea: NSViewRepresentable {
     }
 }
 
-// Headless readout of what the Run tab would do for the configured model: the catalog pin, the
+// Headless readout of what Start would do for the configured model: the catalog pin, the
 // auto-config, and the exact launch arguments. Mirrors AppModel.currentAutoProfile +
 // RunConfig.effective + SplashServer.buildArguments so all of it is verifiable without the GUI.
 func runAutoProfileProbe() -> Int32 {

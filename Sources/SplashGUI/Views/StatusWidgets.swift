@@ -49,7 +49,7 @@ struct ServerToolbarControls: View {
             HStack(spacing: 6) {
                 Text("http://" + endpointHost + ":")
                     .font(.system(.caption, design: .monospaced))
-                    .help("The endpoint other services connect to. OpenAI-compatible API under /v1, Anthropic under /v1/messages. With “Serve on LAN” on (Settings) this shows this Mac's LAN address so you can copy it for other machines; 0.0.0.0 means the toggle is on but no network is leased yet.")
+                    .help("The endpoint other services connect to. OpenAI-compatible API under /v1, Anthropic under /v1/messages. With “Serve on LAN” on (Serve tab) this shows this Mac's LAN address so you can copy it for other machines; 0.0.0.0 means the toggle is on but no network is leased yet.")
                 // String ports: Text interpolation of an Int applies locale number formatting,
                 // which grouped the port as "8,095".
                 TextField("", value: $model.config.run.port, format: .number.grouping(.never))
@@ -81,12 +81,6 @@ struct ServerToolbarControls: View {
                     .disabled(!model.canStart || !model.portValid || model.isInstallingEngine)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            SettingsLink {
-                Image(systemName: "gearshape")
-            }
-            .buttonStyle(.borderless)
-            .help("Engine-wide settings — network access and SSD cache (⌘,)")
-            .fixedSize(horizontal: true, vertical: false)
         }
     }
 

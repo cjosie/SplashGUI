@@ -35,6 +35,45 @@ struct SettingsPage<Content: View>: View {
     }
 }
 
+// An editable list of strings (host names, origins, NAME=VALUE sampling defaults): one row per
+// entry with a remove control, plus Add. Empty rows are harmless — the launch path trims and
+// drops them — so the editor does not fight the user mid-keystroke. The placeholder is prefixed
+// with "e.g." so an added-but-empty row reads as a hint, not a stored value.
+struct StringListEditor: View {
+    let title: String
+    let prompt: String
+    @Binding var values: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.callout)
+            if values.isEmpty {
+                Text("none")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(values.indices, id: \.self) { i in
+                HStack(spacing: 6) {
+                    TextField(prompt, text: $values[i])
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(maxWidth: 260)
+                    Button {
+                        values.remove(at: i)
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove this entry")
+                }
+            }
+            Button("Add") { values.append("") }
+                .help("Add an entry")
+        }
+    }
+}
+
 struct SettingsSection<Content: View>: View {
     private let title: String
     private let content: Content
