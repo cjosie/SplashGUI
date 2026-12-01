@@ -5,18 +5,24 @@ A native macOS SwiftUI frontend for the [Splash](https://github.com/incoai/splas
 SplashGUI is only a frontend. The engine binary is downloaded from the upstream project at first launch; see [the engine's README](https://github.com/incoai/splash) for how the engine itself works.
 
 ## Features
-The top bar is always present, and shows engine status (while loading) and context usage (once loaded). It has a prefill/decode block that'll flip green for whichever the model is currently doing, the server URL (and configurable port setting), the apply & restart button, and the start/stop button. There's 4 tabs with additional settings and information:
-![SplashGUI run tab, showing main settings](images/Run.png)
-Run tab: Model picker, settings requiring a restart, default reasoning level, engine version settings. Now supports finding a Homebrew install of Splash, so it won't re-download the engine if you already installed it that way. Also added the option to clear the SSD cache (useful for performance testing, if you want to see raw prefill without cached data). 
+The top bar is always present, and shows engine status (while loading) and context usage (once loaded). It has a prefill/decode block that'll flip green for whichever the model is currently doing, the server URL (and configurable port setting), the apply & restart button, and the start/stop button. There's 5 tabs with additional settings and information:
+#### Engine Tab
+![SplashGUI Engine tab, showing splash engine settings](images/Engine.png)
+Run on startup, Splash version controls, SSD cache settings, Neural Engine settings.
 
-Toggling "Auto" will pick context, memory, SSD cache, and KV Cache quantization based on hardware/Splash engine defaults. Optional toggles to disable the splash web chat server and the vision heads (the latter will save a smidge of VRAM), host to LAN, skip the huggingface check, etc.
+#### Model Tab
+![Model tab, showing model weight and other load settings](images/Model.png)
+Now has an "Import from Splash" option, it will pop up a preview of what it brings over for your confirmation. Should now properly expose all the options Splash offers (there will be a couple more if it recognizes the model as an MoE, for example). 
 
-![logging tab, showing log options, exports, and a list of recent log events ](images/Logging.png)
-Logging tab: Toggle logging local sessions, LAN sessions, and choose retention. Separately, you can log the same performance numbers from the Status tab, on 1, 5, or 10 second intervals. Both logging options emit json files, performance logging also has a CSV export option. Logging won't kick in until the server is restarted, as it uses a loopback proxy between the client and engine. 
+#### Serve Tab
+![Serve tab, showing server, request, and network settings](images/Serve.png)
+Reasoning settings, idle timeout, request limits. Now exposes the allowed hosts settings, api key option and other network settings, and keeps the sampling settings + json templates for providers. 
 
-![provider tab, showing temperature and opencode/zed/etc json template settings](images/Provider.png)
-Provider tab: Temperature, top-p/k settings, and other on-the-fly adjustable ones. Toggle LAN IP on/off and it'll flip from filling the localhost or LAN IP, making it easy to paste over to LAN machines without manually correcting the IP. The json template updates with the settings you pick here and on run, for easy copy-pasting into various service configs (I mostly use OpenCode V2 and Pi). 
+#### Logging Tab
+![Logging tab, showing options to log requests, include or exclude LAN clients, and log model performance counters,](images/Logging.png)
+Log requests (full message, tool call, thinking output logs), can be toggled on/off for LAN requests as well. Logging performance samples will track the model performance stats from the Status page, on a 1/5/10 second interval. It does not currently track the hardware stats. 
 
+#### Status Tab
 ![status tab, displaying token per second and other stats, plus a chart graphing the main ones](images/Status.png)
 Status tab: monitoring. Shows time to first token, prefill, decode, draft acceptance, cache hit, etc. Graphs prefill tok/s, decode tok/s, cache hit percentage, and draft accept percentage. Now shows total RAM and Disk states up top, and then the Splash memory budget details below. 
 
@@ -75,9 +81,9 @@ Custom entries are unpinned (no revision/hash pre-flight) until saved to the lis
 
 ## Using the server
 
-While the server is running it exposes an OpenAI-compatible API at `http://localhost:8095/v1` (port configurable on the Run tab). Any client that speaks that API can point at it. For a quick start without any external tool, the engine also serves a built-in web chat page in the browser ("Built-in web chat page" toggle, on by default).
+While the server is running it exposes an OpenAI-compatible API at `http://localhost:8095/v1` (port configurable in the title bar). Any client that speaks that API can point at it. For a quick start without any external tool, the engine also serves a built-in web chat page in the browser ("Built-in web chat page" toggle, on by default).
 
-Turn on "Serve on LAN" (Run tab) to let other machines on your network connect: the server binds every interface and the title bar shows this Mac's LAN address to copy. There is no API key, anyone on the network can use the model, so use it on a trusted network. macOS may prompt to allow incoming connections for the Splash engine the first time.
+Turn on "Serve on LAN" (Serve tab) to let other machines on your network connect: the server binds every interface and the title bar shows this Mac's LAN address to copy. There is no API key, anyone on the network can use the model, so use it on a trusted network. macOS may prompt to allow incoming connections for the Splash engine the first time.
 
 ## Building from source
 

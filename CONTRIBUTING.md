@@ -21,24 +21,32 @@ SplashGUI is MIT-licensed and ships **no engine code**, it is a SwiftUI front-en
 ```
 Sources/SplashGUI/
 ├── Core/
-│   ├── AppConfig.swift        # Codable config (schema 7), model catalog, AppPaths, ConfigStore
+│   ├── AppConfig.swift        # Codable config (schema 10), model catalog, AppPaths, ConfigStore
 │   ├── AppModel.swift         # live state: enginePlan, server lifecycle, 1s status poll + performance sampler, bindings
 │   ├── ClientConfigs.swift    # client config text generators (never edits a tool's config in place)
+│   ├── ConfigImporter.swift   # one-shot stock-Splash settings import (UserDefaults read, pure merge)
+│   ├── EngineFacts.swift      # model→engine-family resolution + cached `splash families` read
 │   ├── EngineInstaller.swift  # pinned engine download/install + Homebrew adoption + headless CLI
 │   ├── EngineResolver.swift   # latest-release resolver (GitHub API) → EnginePin, nil on any failure
+│   ├── HardwareSampler.swift  # macmon child: hardware history, power peaks, chart clock
+│   ├── JSONLStore.swift       # shared day-file JSONL base (append, retention purge)
+│   ├── Macmon.swift           # macmon pin, download/verify, Homebrew adoption, version probe
 │   ├── MachineInfo.swift      # RAM/GPU/disk probes, AutoProfile (27B-arch gated), HF cache paths
 │   ├── PerformanceLog.swift   # JSONL /status samples (day files, tick gating, stats, CSV export)
 │   ├── SessionLog.swift       # JSONL session store (day files, retention purge, tail, stats)
 │   ├── SessionProxy.swift     # logging front: byte pipe on the public port + HTTP/SSE parse layer
 │   ├── SplashClient.swift     # /status decoder (StatusSnapshot) + HTTP client
+│   ├── SSDCache.swift         # SSD tier dir + usage probe
 │   └── SplashServer.swift     # serve process launch, argv builder, LogRing
 └── Views/
     ├── RootView.swift         # @main, sidebar, custom title bar, footer, headless probes
-    ├── SettingsLayout.swift   # full-width SettingsPage / SettingsSection cards
-    ├── RunTab.swift           # Model & Server + Engine + log pane
+    ├── SettingsLayout.swift   # full-width SettingsPage / SettingsSection cards, shared fields
+    ├── EngineTab.swift        # engine source/pin, SSD cache, Neural-engine settings
+    ├── ModelTab.swift         # model identity + load settings, log pane, import/add-local
+    ├── ServeTab.swift         # access (LAN/hosts/origins/key), effort & sampling, limits, client configs
     ├── LoggingTab.swift       # session + performance logging, storage stats, live tail
-    ├── ProviderTab.swift      # client picker, LAN-host toggle, sampling, config preview/copy/save
     ├── StatusTab.swift        # slim RAM/Disk bars, Splash budget bar, chart, metric cards
+    ├── HardwareSection.swift  # macmon card row + hardware chart (opt-in)
     └── StatusWidgets.swift    # title-bar controls, chips, SegmentBar, fields, TimeSeriesChart
 scripts/
 ├── bundle-app.sh              # dev bundle; --release = Developer ID + notarized DMG
@@ -60,7 +68,7 @@ scripts/bundle-app.sh --open    # ad-hoc signed build/SplashGUI.app
 ## Tests
 
 ```sh
-scripts/profile-test/run.sh     # the headless harness (185 assertions against the real AppModel)
+scripts/profile-test/run.sh     # the headless harness (293 assertions against the real AppModel)
 ```
 
 - **Quit SplashGUI first.** The harness refuses to run while the app is up: it trades your live `config.json` for a fixture and restores it via a trap on exit. Note that `HOME=<tmp>` does *not* redirect `applicationSupportDirectory` on macOS. Tests always touch the real data dir, which is why the backup/restore exists.
@@ -89,11 +97,12 @@ The synthesized `Decodable` throws on a **missing** non-optional key even when t
 
 ### SwiftUI gotchas (each one was a shipped bug)
 
-- `Text("...\(8095)")` interpolates through `LocalizedStringKey` and renders **"8,095"**. Machine values go through `String(int)` `TextField(value:format:.number)` needs `.grouping(.never)`.
+- `Text("...\(8095)")` interpolates through `LocalizedStringKey` and renders **"8,095"**. Machine values go through `String(int)`.
+- Numeric input fields are **draft-based** (local `@State` text, commit on Enter/focus loss), never `TextField(value:format:)`: a formatted field re-parses on every repaint, and the 1 s poll slams half-typed decimals to their clamp ceiling (a shipped bug, twice). Where a formatted field is unavoidable it needs `.grouping(.never)`.
 - Grouped `Form` centers rows in a fixed ~704 pt column and wastes wide windows, use `SettingsPage`/`SettingsSection`.
 - macOS sizes `.toolbar` items to content, so a stretching item collapses. The server controls live in the custom 54 pt `RootView.titleBar` instead, not a `.toolbar`.
 - Long inline view trees hit the type-checker limit ("conform to TableRowContent" cascades). Extract columns/sections into computed properties.
-- Labels **hug** their text; alignment comes from `Grid` columns, not fixed-width label frames (fixed frames caused the dead gaps). The two documented exceptions are deliberate local alignments (Provider sampling rows, `LabeledField` value columns).
+- Labels **hug** their text; alignment comes from `Grid` columns, not fixed-width label frames (fixed frames caused the dead gaps). The two documented exceptions are deliberate local alignments (Serve sampling rows, `LabeledField` value columns).
 - **No animation anywhere.** All state movement comes from the 1s status poll.
 - **System colors only.** No hex/RGB literals; dark mode comes free from that rule.
 
