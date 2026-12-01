@@ -28,10 +28,10 @@ enum ProviderClient: String, CaseIterable, Identifiable {
     // Pi expose no sampling knobs — their requests set what they themselves want.
     func carries(_ field: SamplingField) -> Bool {
         switch self {
-        case .opencode: return field != .maxTokens
+        case .opencode: return true
         case .zed: return field == .temperature
         case .claudeCode, .codex: return false
-        case .pi: return field != .maxTokens
+        case .pi: return true
         }
     }
 
@@ -54,17 +54,10 @@ enum ProviderClient: String, CaseIterable, Identifiable {
         case .pi: return "pi-splash-models.json"
         }
     }
-
-    var filePattern: String {
-        switch self {
-        case .codex: return "toml"
-        default: return "json"
-        }
-    }
 }
 
 enum SamplingField {
-    case temperature, topP, topK, presencePenalty, minP, maxTokens, seed
+    case temperature, topP, topK, presencePenalty, minP, seed
 }
 
 // Everything the config text is built from, resolved by AppModel (granted window when the server runs).

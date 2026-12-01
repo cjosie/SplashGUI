@@ -189,13 +189,36 @@ final class HardwareSampler: ObservableObject {
     // streams. Bind this ONLY to an explicit user control ("Install & enable hardware
     // stats"); never call it from launch, resume, or anything automatic.
     private var installing = false
+    // A toggle-ON that arrived while a pass was still downloading (the `installing`
+    // guard swallowed it). Stores the stopCount AT that moment so the busy pass can
+    // re-check intent when it finishes: one more pass runs only if stopCount has NOT
+    // moved since — a later OFF bumps it and voids the pending start, keeping the
+    // consent rule (a toggle-off during the download must never launch a child).
+    private var pendingStartStopCount: Int?
 
     func installAndStart(pin: MacmonPin = Macmon.defaultPin) async {
         // Mutual exclusion: two rapid toggles must not race two downloads through the one
         // .staged directory (whose defer-cleanup would delete the other's tarball mid-move).
-        if process != nil || installing { return }
+        if process != nil { return }
+        if installing {
+            // A newer toggle-ON while the first pass is still in flight. The first pass
+            // re-checks intent when it finishes (see pendingStartStopCount) and re-runs
+            // one pass if the user's latest intent is still ON.
+            pendingStartStopCount = stopCount
+            return
+        }
         installing = true
-        defer { installing = false }
+        defer {
+            installing = false
+            // A start was requested while we were busy: run one more pass — but only if
+            // no stop has happened since that request (a later OFF voids it).
+            if let pending = pendingStartStopCount, stopCount == pending {
+                pendingStartStopCount = nil
+                await installAndStart(pin: pin)
+            } else {
+                pendingStartStopCount = nil
+            }
+        }
         let epoch = stopCount
         if Macmon.resolve() == nil {
             state = .starting

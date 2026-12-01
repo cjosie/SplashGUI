@@ -34,7 +34,15 @@ nonisolated struct PerformanceSample: Codable {
 final class PerformanceLog: @unchecked Sendable {
     let dir: URL
     private let queue = DispatchQueue(label: "splashgui.performancelog")
-    var lastWriteError: String?
+    // Written on the caller thread (the main-actor poll, for encode failures) and on
+    // `queue` (for disk failures), and read on main by the Logging tab — two threads
+    // touch one String?, so guard it the way SessionProxy guards policy.
+    private let writeErrorLock = NSLock()
+    private var _lastWriteError: String?
+    var lastWriteError: String? {
+        get { writeErrorLock.lock(); defer { writeErrorLock.unlock() }; return _lastWriteError }
+        set { writeErrorLock.lock(); defer { writeErrorLock.unlock() }; _lastWriteError = newValue }
+    }
 
     init(dir: URL? = nil) {
         self.dir = dir ?? AppPaths.dataDir.appendingPathComponent("logs/performance", isDirectory: true)

@@ -84,14 +84,11 @@ struct StatusSnapshot {
         guard let active = kvPagesActive, let block = kvBlockTokens else { return nil }
         return active * block
     }
-    var kvResidentBytes: Int? { int("kv", "resident_backing_bytes") }
     var queued: Int? { int("scheduler", "queued") }
     var prefilling: Int? { int("scheduler", "prefilling") }
     var decoding: Int? { int("scheduler", "decoding") }
 
-    // memory_actual — engine-side allocated/current/peak.
-    var memActualAllocated: Int? { int("memory_actual", "allocated_bytes") }
-    var memActualCurrent: Int? { int("memory_actual", "current_bytes") }
+    // memory_actual — engine-side peak (the only one the Status tab charts).
     var memActualPeak: Int? { int("memory_actual", "peak_bytes") }
 
     // memory_governor — charged vs the hard budget, plus backpressure state.
@@ -174,22 +171,33 @@ final class SplashClient {
         }
     }
 
-    func fetchMetric(_ name: String) async -> Double? {
-        guard let url = endpoint("/metrics") else { return nil }
+    // One /metrics scrape, line-scanned for every requested name. The old single-name
+    // fetchMetric re-fetched the whole body per metric (up to 3 scrapes/tick); the poll now
+    // names what it needs in one call. Empty input short-circuits with no network round-trip.
+    func fetchMetrics(_ names: [String]) async -> [String: Double] {
+        guard !names.isEmpty, let url = endpoint("/metrics") else { return [:] }
         let req = URLRequest(url: url, timeoutInterval: 5)
         do {
             let (data, _) = try await URLSession.shared.data(for: req)
-            guard let text = String(data: data, encoding: .utf8) else { return nil }
+            guard let text = String(data: data, encoding: .utf8) else { return [:] }
+            var out: [String: Double] = [:]
             for line in text.split(separator: "\n") {
-                if line.hasPrefix(name + " ") || line.hasPrefix(name + "{") {
-                    let parts = line.split(separator: " ")
-                    if parts.count >= 2, let v = Double(parts.last!) { return v }
+                for name in names where out[name] == nil {
+                    if line.hasPrefix(name + " ") || line.hasPrefix(name + "{") {
+                        let parts = line.split(separator: " ")
+                        if parts.count >= 2, let v = Double(parts.last!) { out[name] = v }
+                    }
                 }
             }
-            return nil
+            return out
         } catch {
-            return nil
+            return [:]
         }
+    }
+
+    // Single-metric convenience: a one-name batch call, so there is one parser, not two.
+    func fetchMetric(_ name: String) async -> Double? {
+        (await fetchMetrics([name]))[name]
     }
 
     func probePort() async -> (open: Bool, pid: Int?, detail: String?) {

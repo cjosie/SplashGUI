@@ -274,7 +274,10 @@ final class SplashServer {
         if config.maxMemory.lowercased() != "auto", !config.maxMemory.isEmpty {
             args += ["--max-memory", config.maxMemory]
         }
-        args += ["--kv-format", config.kvFormat]
+        // int8 is the engine's default (serve_options.py), so the flag rides only on a resolved
+        // non-default value — effective() never passes "auto" here, so this is a plain
+        // compare-to-default like --state-format / --cached-states.
+        if config.kvFormat != "int8" { args += ["--kv-format", config.kvFormat] }
         // The SSD tier's quota. "0" turns the tier off and has to be passed; "auto" leaves it
         // to the engine (a quarter of the volume's free space, up to 32G) by leaving the flag
         // out; a size like 10G sets it.

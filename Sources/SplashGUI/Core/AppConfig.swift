@@ -129,7 +129,11 @@ struct RunConfig: Codable, Equatable {
     var recalibrateANE: Bool = false
     // Let the Mac sleep while requests run (serve --allow-idle-sleep). Off keeps it awake.
     var allowIdleSleep: Bool = false
-    var schemaVersion: Int? = 6
+    // nil = a pre-versioning config (pre-1.0 Splashpad or hand-edited): the migration ladder
+    // reads it as 1 and brings it current. The decoder must keep an absent key nil —
+    // substituting a stored default here would make the ladder's `?? 1` guards dead and
+    // keyless configs would skip migrations 2–6.
+    var schemaVersion: Int?
 
     // The memberwise initializer goes away with any custom initializer; defaults below back missing keys.
     init() {}
@@ -202,7 +206,9 @@ struct RunConfig: Codable, Equatable {
         cachedStates = try c.decodeIfPresent(String.self, forKey: .cachedStates) ?? d.cachedStates
         activations = try c.decodeIfPresent(String.self, forKey: .activations) ?? d.activations
         thinkingEndText = try c.decodeIfPresent(String.self, forKey: .thinkingEndText) ?? d.thinkingEndText
-        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? d.schemaVersion
+        // No `?? d.schemaVersion` on purpose: an absent key stays nil (pre-versioning), which
+        // is what lets the migration ladder's `?? 1` guards fire for keyless configs.
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion)
     }
 
     static func isAuto(_ value: String) -> Bool {
@@ -265,7 +271,6 @@ struct SamplingDefaults: Codable, Equatable {
     // card asks min_p 0.05 in thinking mode.
     var presencePenalty: Double = 0
     var minP: Double = 0
-    var maxTokens: Int? = nil
     var seed: UInt64? = nil
     var reasoningEffort: String? = nil
 
@@ -291,7 +296,7 @@ struct SamplingDefaults: Codable, Equatable {
     // Tolerant decoder (the Codable trap): configs saved before presencePenalty/minP existed
     // must decode with them defaulted, not throw.
     enum CodingKeys: String, CodingKey {
-        case temperature, topP, topK, presencePenalty, minP, maxTokens, seed, reasoningEffort
+        case temperature, topP, topK, presencePenalty, minP, seed, reasoningEffort
     }
 
     init(from decoder: Decoder) throws {
@@ -302,7 +307,6 @@ struct SamplingDefaults: Codable, Equatable {
         topK = try c.decodeIfPresent(Int.self, forKey: .topK) ?? d.topK
         presencePenalty = try c.decodeIfPresent(Double.self, forKey: .presencePenalty) ?? d.presencePenalty
         minP = try c.decodeIfPresent(Double.self, forKey: .minP) ?? d.minP
-        maxTokens = try c.decodeIfPresent(Int.self, forKey: .maxTokens)
         seed = try c.decodeIfPresent(UInt64.self, forKey: .seed)
         reasoningEffort = try c.decodeIfPresent(String.self, forKey: .reasoningEffort)
     }
@@ -622,6 +626,14 @@ struct AppConfig: Codable, Equatable {
     func enginePinOverride() -> EnginePin? {
         guard !engineVersionOverride.isEmpty, !engineURLOverride.isEmpty,
               !engineSHA256Override.isEmpty else { return nil }
+        // The version is interpolated into managed directory names (EngineInstaller.dirName),
+        // so a slash, ".." or a leading dot could steer the install outside engineRoot —
+        // treat it as no override, like the empty check above.
+        guard !engineVersionOverride.contains("/"), !engineVersionOverride.contains(".."),
+              !engineVersionOverride.hasPrefix(".") else { return nil }
+        // The URL is fetched, not named, so "/" is legitimate there; a ".." segment or a
+        // leading dot (a relative path) is not.
+        guard !engineURLOverride.contains(".."), !engineURLOverride.hasPrefix(".") else { return nil }
         return EnginePin(version: engineVersionOverride, sha256: engineSHA256Override,
                          url: engineURLOverride)
     }
@@ -881,11 +893,15 @@ enum AppPaths {
 final class ConfigStore {
     static let shared = ConfigStore()
 
+    // The last save's failure, if any: set when encode or write throws, cleared by a
+    // successful save. AppModel surfaces it — saves used to swallow failures with try?.
+    private(set) var lastSaveError: String?
+
     private let dir: URL
     private let fileURL: URL
 
-    init() {
-        dir = AppPaths.dataDir
+    init(dir: URL = AppPaths.dataDir) {
+        self.dir = dir
         fileURL = dir.appendingPathComponent("config.json")
     }
 
@@ -991,7 +1007,12 @@ final class ConfigStore {
     }
 
     func save(_ config: AppConfig) {
-        guard let data = try? JSONEncoder().encode(config) else { return }
-        try? data.write(to: fileURL, options: [.atomic])
+        do {
+            let data = try JSONEncoder().encode(config)
+            try data.write(to: fileURL, options: [.atomic])
+            lastSaveError = nil
+        } catch {
+            lastSaveError = error.localizedDescription
+        }
     }
 }

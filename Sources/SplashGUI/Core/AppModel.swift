@@ -13,7 +13,9 @@ enum ServerPhase: Equatable {
 final class AppModel: ObservableObject {
     @Published var config: AppConfig {
         didSet {
-            ConfigStore.shared.save(config)
+            // The save is debounced (a full encode + atomic write per keystroke would hammer
+            // disk); the live behaviors below run immediately, only the write is coalesced.
+            scheduleConfigSave()
             // The Logging tab's LAN toggle is live: the proxy reads its policy per request.
             proxy?.updatePolicy(.init(logLocal: true, logLAN: config.loggingLanClients))
             // The hardware toggle is live too. A flip to true can only originate from the
@@ -28,7 +30,37 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    // The last config-write failure, surfaced so a persistent disk-full/permissions error is
+    // visible instead of silently losing edits (ConfigStore.save swallows the throw into
+    // lastSaveError, which we mirror here after each actual save).
+    @Published private(set) var configSaveError: String?
+    // The pending debounced save; each config write cancels and restarts it so a keystroke
+    // burst coalesces into one write ~0.5 s after the last edit.
+    private var configSaveTask: Task<Void, Never>?
+
+    // Coalesce config writes into one save ~0.5 s after the last edit (see config.didSet).
+    private func scheduleConfigSave() {
+        configSaveTask?.cancel()
+        configSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            saveConfigNow()
+        }
+    }
+
+    // The actual write, run on the main actor. Mirrors ConfigStore's last failure into
+    // configSaveError so the UI can surface it. Called from the debounce and, synchronously,
+    // from the willTerminate handler (a posted Task may never run before exit).
+    private func saveConfigNow() {
+        ConfigStore.shared.save(config)
+        configSaveError = ConfigStore.shared.lastSaveError
+    }
+
     @Published var phase: ServerPhase = .stopped
+    // Serve tab's picker state lives here, not in @State: the sidebar's un-keyed switch
+    // destroys and recreates tab views on every hop, which reset per-tab @State.
+    @Published var serveClient: ProviderClient = .opencode
+    @Published var serveUseLAN: Bool = false
     @Published var logTail: [String] = []
     @Published var status: StatusSnapshot?
     @Published var draftAcceptance: Double?
@@ -59,7 +91,7 @@ final class AppModel: ObservableObject {
     private var weightsRefreshedThisRun = false
     private var loadStartedAt: Date?
 
-    private func updateLoadProgress() {
+    private func updateLoadProgress() async {
         guard phase == .starting else {
             if loadProgress != nil { loadProgress = nil }
             loadStartedAt = nil
@@ -82,7 +114,7 @@ final class AppModel: ObservableObject {
             return
         }
 
-        if let fetch = downloadFraction(from: lines, since: loadStartedAt) {
+        if let fetch = await downloadFraction(from: lines, since: loadStartedAt) {
             stage = "downloading model: \(Int(fetch * 100))%"
             base = 0.03 + 0.55 * fetch
             loadProgress = min(0.95, base)
@@ -123,7 +155,7 @@ final class AppModel: ObservableObject {
     // Done = in-flight .incomplete files plus blobs completed since this load started. HF renames
     // a blob off its .incomplete name when it finishes, so counting only incomplete files drops
     // each finished shard and the bar jumps backward on multi-blob models.
-    private func downloadFraction(from lines: [String], since: Date?) -> Double? {
+    private func downloadFraction(from lines: [String], since: Date?) async -> Double? {
         var totalBytes: Double?
         for line in lines {
             guard let r = line.range(of: "file(s), ") else { continue }
@@ -134,6 +166,22 @@ final class AppModel: ObservableObject {
 
         guard let cache = MachineInfo.hfCacheDir(for: config.run.modelID) else { return nil }
         let blobsDir = cache.appendingPathComponent("blobs")
+        // The blob walk is the expensive part (~18 ms over a few hundred blobs); run it off the
+        // main actor on a utility task, like the hfCacheBytes refresh, so the 0.3 s load-progress
+        // timer doesn't jank. The byte count hops back for the fraction math.
+        let doneBytes = await Task.detached(priority: .utility) {
+            AppModel.hfBlobDoneBytes(blobsDir: blobsDir, since: since)
+        }.value
+        guard doneBytes > 0 else { return nil }
+        let frac = Double(doneBytes) / totalBytes
+        let tqdm = tqdmPercent(from: lines).map { Double($0) / 100.0 }
+        return min(1.0, max(frac, tqdm ?? 0))
+    }
+
+    // The HF blob walk, off-main: sums the in-flight .incomplete files plus blobs completed
+    // since `since` (HF renames a blob off its .incomplete name when it finishes). Static and
+    // self-free so it runs on a detached utility task without touching main-actor state.
+    nonisolated private static func hfBlobDoneBytes(blobsDir: URL, since: Date?) -> Int64 {
         var doneBytes: Int64 = 0
         if let en = FileManager.default.enumerator(at: blobsDir, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey, .contentModificationDateKey]) {
             for case let f as URL in en {
@@ -146,10 +194,7 @@ final class AppModel: ObservableObject {
                 }
             }
         }
-        guard doneBytes > 0 else { return nil }
-        let frac = Double(doneBytes) / totalBytes
-        let tqdm = tqdmPercent(from: lines).map { Double($0) / 100.0 }
-        return min(1.0, max(frac, tqdm ?? 0))
+        return doneBytes
     }
 
     private func tqdmPercent(from lines: [String]) -> Int? {
@@ -164,9 +209,12 @@ final class AppModel: ObservableObject {
         return nil
     }
 
+    // The running server's memory footprint. Views read this per render (Status tab), so it
+    // returns a cached value — refreshed off-main on a dedicated ~5 s countdown in the poll —
+    // rather than re-running the kern.proc sysctl walk on every frame. nil while no instance.
     var modelFootprint: Int? {
-        guard let pid = status?.instancePID else { return nil }
-        return MachineInfo.serverFootprint(parentPID: pid)
+        guard status?.instancePID != nil else { return nil }
+        return modelFootprintCache
     }
 
     var prefillGaugeValue: Double? {
@@ -234,6 +282,12 @@ final class AppModel: ObservableObject {
     private var startGeneration = 0
     private var pollTick = 0
     private var hfCacheCountdown = 0
+    // The server footprint, cached so per-render reads don't each re-run the kern.proc sysctl
+    // walk; refreshed off-main on its own ~5 s countdown (a live gauge, not a 15-tick cache).
+    // @Published (like hfCacheBytes) because modelFootprint is a computed accessor — the
+    // wrapper is what fires objectWillChange when the cache refreshes.
+    @Published private var modelFootprintCache: Int?
+    private var footprintCountdown = 0
     private var logTimer: Timer?
     // Session logging. When the serve is fronted, the proxy holds the PUBLIC port and the
     // engine runs on `frontedEnginePort`; status polling goes direct.
@@ -260,7 +314,7 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 let new = self.server.logLines
                 if new != self.logTail { self.logTail = new }
-                self.updateLoadProgress()
+                await self.updateLoadProgress()
             }
         }
         RunLoop.main.add(logTimer!, forMode: .common)
@@ -269,8 +323,13 @@ final class AppModel: ObservableObject {
         ) { [weak self] _ in
             // Synchronous, like the engine kill below: a Task posted here may never run
             // before the process exits, which would orphan macmon (and its retry loop
-            // could relaunch it after quit).
-            MainActor.assumeIsolated { self?.hardware.stop() }
+            // could relaunch it after quit). The debounced config save is flushed here for
+            // the same reason — the 0.5 s saveTask may never fire before exit.
+            MainActor.assumeIsolated {
+                self?.hardware.stop()
+                self?.configSaveTask?.cancel()
+                self?.saveConfigNow()
+            }
             if let pid = AppModel.serverKillPID {
                 kill(Int32(pid), SIGTERM)
                 var waited = 0
@@ -590,6 +649,11 @@ final class AppModel: ObservableObject {
     // nil for a non-catalog ID and the engine sizes itself).
     var currentAutoProfile: AutoProfile? {
         let id = config.run.modelID
+        // autoProfile's arch gate returns nil for every non-catalog / non-qwen27B model, so the
+        // local-weights walk (a directory stat) is only worth doing when the profile will
+        // actually use the result — a local entry's ID is non-catalog, so it would otherwise
+        // stat the dir and throw the bytes away on every Model-tab repaint.
+        guard catalogEntry?.qwen27BArch == true else { return nil }
         let weights = localEntry.map { MachineInfo.localWeightsSize(path: $0.path) }
             ?? catalogEntry?.weightsBytes ?? MachineInfo.cachedModelSize(id)
         return MachineInfo.autoProfile(modelID: id, languageOnly: config.run.languageOnly, weightsBytes: weights)
@@ -881,7 +945,13 @@ final class AppModel: ObservableObject {
                 if self.phase == .stopped { break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            if self.phase == .stopped { self.start() }
+            if self.phase == .stopped {
+                self.start()
+            } else {
+                // The engine did not exit within the 12 s budget (a stuck drain). Surface it
+                // instead of falling through: the UI would otherwise sit in .stopping forever.
+                self.server.note("- restart aborted: server did not stop within 12s")
+            }
         }
     }
 
@@ -889,6 +959,8 @@ final class AppModel: ObservableObject {
         pollTask?.cancel()
         pollTick = 0
         hfCacheCountdown = 0
+        footprintCountdown = 0
+        modelFootprintCache = nil
         // The hardware chart joins this clock while the server runs (see HardwareSampler).
         hardware.pollDriven = true
         pollTask = Task { [weak self] in
@@ -918,6 +990,17 @@ final class AppModel: ObservableObject {
                     self.hfCacheCountdown -= 1
                     let snap = await self.client.fetchStatus()
                     self.status = snap
+                    // The footprint is a live gauge (it moves with load), so it gets its own
+                    // ~5 s countdown rather than riding the 15-tick cache refresh; the sysctl
+                    // walk runs off-main like the cache bytes.
+                    if self.footprintCountdown <= 0, let pid = snap?.instancePID {
+                        self.footprintCountdown = 5
+                        let bytes = await Task.detached(priority: .utility) {
+                            MachineInfo.serverFootprint(parentPID: pid)
+                        }.value
+                        self.modelFootprintCache = bytes
+                    }
+                    self.footprintCountdown -= 1
                     if let used = snap?.contextUsedTokens, used > 0 {
                         self.lastContextUsedTokens = used
                         // Keep the last fraction if this poll lacks one — otherwise the held
@@ -935,21 +1018,27 @@ final class AppModel: ObservableObject {
                             self.config.grantedAuto[self.config.run.modelID] = g
                         }
                     }
-                    let draft = await self.client.fetchMetric("splash_draft_acceptance_ratio")
-                    self.draftAcceptance = draft
-
                     let pre = snap?.prefilling ?? 0
                     let dec = snap?.decoding ?? 0
                     let stage: SampleStage? = pre > 0 ? .prefill : (dec > 0 ? .decode : nil)
-                    let decodeTps: Double?
-                    let prefillTps: Double?
+                    // One /metrics scrape per tick, and only while a stage is active: the draft
+                    // ratio and the prefill/decode TPS are thrown away on an idle tick, so
+                    // fetching them would be pure waste.
+                    let metrics: [String: Double]
                     if stage != nil {
-                        decodeTps = await self.client.fetchMetric("splash_decode_tokens_per_second")
-                        prefillTps = await self.client.fetchMetric("splash_prefill_tokens_per_second")
+                        metrics = await self.client.fetchMetrics([
+                            "splash_draft_acceptance_ratio",
+                            "splash_decode_tokens_per_second",
+                            "splash_prefill_tokens_per_second",
+                        ])
                     } else {
-                        decodeTps = nil
-                        prefillTps = nil
+                        metrics = [:]
                     }
+                    let draft = metrics["splash_draft_acceptance_ratio"]
+                    let decodeTps = metrics["splash_decode_tokens_per_second"]
+                    let prefillTps = metrics["splash_prefill_tokens_per_second"]
+                    self.draftAcceptance = draft
+
                     let sample = StatusSample(
                         time: Date(),
                         ttftP50: stage == nil ? nil : snap?.ttftP50,

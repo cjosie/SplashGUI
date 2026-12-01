@@ -181,7 +181,11 @@ func runTests() {
     check("hand-typed ID has no card, so nothing is rewritten",
           m.config.sampling.temperature == 0.55, "\(m.config.sampling.temperature)")
 
-    // H: what landed on disk reloads the same.
+    // H: what landed on disk reloads the same. The save is DEBOUNCED (~0.5 s after the last
+    // edit), so pump the main actor until the coalesced write lands — this also proves the
+    // debounce actually fires; then the reread tests the round-trip.
+    let landed = lgWaitMain(3) { ConfigStore.shared.load().sampling.temperature == 0.55 }
+    check("debounced config save lands on disk", landed)
     let reread = ConfigStore.shared.load()
     check("B's card profile persisted", reread.modelProfiles[B]?.sampling.temperature == 1.0,
           "\(reread.modelProfiles[B]?.sampling.temperature ?? -1)")
@@ -1347,6 +1351,7 @@ func runTests() {
     checkLoggingPlanning()
     checkLoggingE2E()
     checkProxyCaps()
+    checkX1Wave2()
 
     checkClientBadPort()
     checkStartStopRace()
@@ -2108,4 +2113,116 @@ func checkStartStopRace() {
     check("start/stop race: phase settles to .stopped after the cancelled start", settled, "\(m2.phase)")
     silent.cancel()
     m2.config.run.modelID = A   // leave the fixture model for any later reader
+}
+
+// MARK: - wave-2 X1: schemaVersion absent-key migration, save errors, pin-override sanitization
+
+// M10: a keyless config (pre-1.0 Splashpad or hand-edited) must run the WHOLE ladder —
+// the old decoder substituted the stored default 6 for an absent key, which made the
+// ladder's `?? 1` guards dead and skipped migrations 2–6.
+// L11: save failures must surface via lastSaveError, not be swallowed by try?.
+// L4: the engine-override triple is sanitized — path-shaping characters mean no override.
+func checkX1Wave2() {
+    // M10 THE key case: the dict is built MINUS the schemaVersion key (the :622 fixture
+    // style), so the decoder's absent-key path is what is under test.
+    var runDict: [String: Any] = [
+        "modelID": "someone/Model:x",
+        "maxContext": "64K",
+        "maxMemory": "24G",
+        "kvFormat": "int8",
+        "maxCacheDisk": "0",
+    ]
+    check("M10 fixture has no schemaVersion key", runDict["schemaVersion"] == nil)
+    if let data = try? JSONSerialization.data(withJSONObject: ["run": runDict]),
+       var cfg = try? JSONDecoder().decode(AppConfig.self, from: data) {
+        check("M10 keyless config decodes with schemaVersion nil",
+              cfg.run.schemaVersion == nil, "\(cfg.run.schemaVersion ?? -1)")
+        ConfigStore.migrate(&cfg)
+        check("M10 keyless config migrates 1→10", cfg.run.schemaVersion == 10,
+              "\(cfg.run.schemaVersion ?? -1)")
+        check("M10 v2 ran: the int8 KV pick no longer survives", cfg.run.kvFormat != "int8",
+              cfg.run.kvFormat)
+        check("M10 v3+v6 ran: KV resolved to a concrete pick, not auto",
+              cfg.run.kvFormat != "auto", cfg.run.kvFormat)
+        check("M10 v4 ran: the selected model got a seeded profile",
+              cfg.modelProfiles["someone/Model:x"] != nil)
+        check("M10 v5 ran: the SSD tier turned on", cfg.run.maxCacheDisk == "10G",
+              cfg.run.maxCacheDisk)
+        check("M10 v6 ran: typed serve values land Auto off", cfg.run.auto == false,
+              "auto=\(cfg.run.auto)")
+    } else {
+        check("M10 keyless fixture decodes", false, "encode/decode threw")
+    }
+    // Key present at 5 → the same ladder tail (in-memory twin of the on-disk :622 fixture).
+    if let d5 = try? JSONSerialization.data(withJSONObject: ["run": [
+        "schemaVersion": 5,
+        "maxContext": "auto", "maxMemory": "auto",
+        "kvFormat": "auto", "maxCacheDisk": "auto",
+    ]]),
+       var cfg5 = try? JSONDecoder().decode(AppConfig.self, from: d5) {
+        ConfigStore.migrate(&cfg5)
+        check("M10 schema 5 migrates to Auto on and schema 10",
+              cfg5.run.auto == true && cfg5.run.kvFormat == "auto"
+                && cfg5.run.schemaVersion == 10,
+              "auto=\(cfg5.run.auto) kv=\(cfg5.run.kvFormat) v=\(cfg5.run.schemaVersion ?? -1)")
+    } else {
+        check("M10 schema 5 fixture decodes", false, "encode/decode threw")
+    }
+    // Key present at 10 → untouched.
+    if let d10 = try? JSONSerialization.data(withJSONObject: ["run": [
+        "schemaVersion": 10, "modelID": "someone/Model:x",
+        "maxContext": "64K", "kvFormat": "bf16", "maxCacheDisk": "10G",
+    ]]),
+       var cfg10 = try? JSONDecoder().decode(AppConfig.self, from: d10) {
+        ConfigStore.migrate(&cfg10)
+        check("M10 schema 10 config migrates untouched",
+              cfg10.run.schemaVersion == 10 && cfg10.run.kvFormat == "bf16"
+                && cfg10.run.maxCacheDisk == "10G" && cfg10.run.auto == true
+                && cfg10.modelProfiles.isEmpty,
+              "v=\(cfg10.run.schemaVersion ?? -1) kv=\(cfg10.run.kvFormat)")
+    } else {
+        check("M10 schema 10 fixture decodes", false, "encode/decode threw")
+    }
+    // A freshly constructed config (nil) migrates 1→10, so the first save writes 10.
+    var fresh = AppConfig()
+    check("M10 a fresh config starts keyless", fresh.run.schemaVersion == nil)
+    ConfigStore.migrate(&fresh)
+    check("M10 a fresh config migrates 1→10", fresh.run.schemaVersion == 10,
+          "\(fresh.run.schemaVersion ?? -1)")
+
+    // L11: a save failure sets lastSaveError; a good save clears it.
+    let tmpDir = URL(fileURLWithPath: "/tmp/splashgui-x1-\(UUID().uuidString)")
+    let badDir = tmpDir.appendingPathComponent("nonexistent-dir")
+    let store = ConfigStore(dir: badDir)
+    store.save(AppConfig())
+    check("L11 save to an unwritable path sets lastSaveError", store.lastSaveError != nil,
+          store.lastSaveError ?? "nil")
+    try? FileManager.default.createDirectory(at: badDir, withIntermediateDirectories: true)
+    store.save(AppConfig())
+    check("L11 a good save clears lastSaveError and writes the file",
+          store.lastSaveError == nil
+            && FileManager.default.fileExists(atPath: badDir.appendingPathComponent("config.json").path),
+          store.lastSaveError ?? "ok")
+    try? FileManager.default.removeItem(at: tmpDir)
+
+    // L4: path-shaping characters in the override triple mean "no override".
+    func pin(_ version: String, _ url: String) -> EnginePin? {
+        var c = AppConfig()
+        c.engineVersionOverride = version
+        c.engineURLOverride = url
+        c.engineSHA256Override = String(repeating: "a", count: 64)
+        return c.enginePinOverride()
+    }
+    check("L4 a clean override still resolves",
+          pin("1.6.1", "https://example.com/splash-1.6.1.tar.gz") != nil)
+    check("L4 version with a slash is refused",
+          pin("1/6.1", "https://example.com/splash-1.6.1.tar.gz") == nil)
+    check("L4 version with .. is refused",
+          pin("../evil", "https://example.com/splash-1.6.1.tar.gz") == nil)
+    check("L4 version with a leading dot is refused",
+          pin(".hidden", "https://example.com/splash-1.6.1.tar.gz") == nil)
+    check("L4 url with a .. segment is refused",
+          pin("1.6.1", "https://example.com/../splash-1.6.1.tar.gz") == nil)
+    check("L4 url with a leading dot is refused",
+          pin("1.6.1", "./splash-1.6.1.tar.gz") == nil)
 }

@@ -44,7 +44,15 @@ nonisolated struct SessionRecord: Codable {
 final class SessionLog: @unchecked Sendable {
     let dir: URL
     private let queue = DispatchQueue(label: "splashgui.sessionlog")
-    var lastWriteError: String?
+    // Written on the caller thread (the proxy queue, for encode failures) and on
+    // `queue` (for disk failures), and read on main by the Logging tab — three
+    // threads touch one String?, so guard it the way SessionProxy guards policy.
+    private let writeErrorLock = NSLock()
+    private var _lastWriteError: String?
+    var lastWriteError: String? {
+        get { writeErrorLock.lock(); defer { writeErrorLock.unlock() }; return _lastWriteError }
+        set { writeErrorLock.lock(); defer { writeErrorLock.unlock() }; _lastWriteError = newValue }
+    }
 
     init(dir: URL? = nil) {
         self.dir = dir ?? AppPaths.dataDir.appendingPathComponent("logs/sessions", isDirectory: true)
@@ -101,10 +109,29 @@ final class SessionLog: @unchecked Sendable {
                   let last = names.last else { return [] }
             url = dir.appendingPathComponent(last)
         }
-        guard let data = try? Data(contentsOf: url),
-              let text = String(data: data, encoding: .utf8) else { return [] }
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-        return lines.suffix(limit).reversed().compactMap { decodeLine(String($0)) }
+        // Bounded read: the day file is full-fidelity (whole prompts) and can grow large,
+        // but the tab only ever shows the last `limit` records — read just the final
+        // 2 MiB. If the window starts mid-line, the first fragment is a partial JSON
+        // document; the JSONLStore contract is whole lines, so drop it.
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? fh.close() }
+        do {
+            try fh.seekToEnd()
+            let size = try fh.offset()
+            let window: UInt64 = 2 * 1024 * 1024
+            let start = size <= window ? 0 : size - window
+            try fh.seek(toFileOffset: start)
+            var data = fh.readDataToEndOfFile()
+            // Drop the leading partial line BY BYTES before decoding: the window can also
+            // split a multi-byte UTF-8 sequence, and String(data:.utf8) fails on the WHOLE
+            // buffer for one bad head — decode only from the first complete line.
+            if start > 0, let nl = data.firstIndex(of: 0x0A) {
+                data = data[data.index(after: nl)...]
+            }
+            guard let text = String(data: data, encoding: .utf8) else { return [] }
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+            return lines.suffix(limit).reversed().compactMap { decodeLine(String($0)) }
+        } catch { return [] }
     }
 
     struct Stats { var sessionsToday = 0; var totalBytes = 0; var fileCount = 0 }
