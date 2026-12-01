@@ -16,5 +16,9 @@ build/
 # scratch folder
 scratch/
 
+# Orchestration session artifacts (task briefs, sweep reports) — local working notes
+plans/
+reviews/
+
 # Session tooling
 .pi/
