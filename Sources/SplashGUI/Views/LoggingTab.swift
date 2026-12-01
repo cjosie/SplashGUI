@@ -99,7 +99,9 @@ struct LoggingTab: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(Array(tail.enumerated()), id: \.offset) { _, r in
+                // Keyed by timestamp + path (stable per record): offset keys re-bound a row's
+                // @State (the expanded flag) to the wrong record when the tail reloaded.
+                ForEach(tail, id: \.rowKey) { r in
                     SessionRow(record: r)
                 }
             }
@@ -206,4 +208,10 @@ private struct SessionRow: View {
         // A 128K-context prompt is a wall of text; the row shows the head, the file has all.
         return s.count > 20_000 ? s.prefix(20_000) + "\n… truncated view (the log file keeps the full record)" : s
     }
+}
+
+// Stable row identity for the tail list (ForEach id: \.rowKey) — a day-file record is
+// unique by arrival time + request path.
+extension SessionRecord {
+    var rowKey: String { "\(tsStart.timeIntervalSince1970)|\(path)" }
 }

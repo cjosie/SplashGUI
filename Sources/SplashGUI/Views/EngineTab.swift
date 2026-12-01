@@ -78,7 +78,7 @@ struct EngineTab: View {
 
     private var cacheSection: some View {
         SettingsSection("SSD cache") {
-            LabeledField("Cache size", autoAwareText($model.config.run.maxCacheDisk, model.autoCacheText), width: 120)
+            LabeledField("Cache size", autoAwareText($model.config.run.maxCacheDisk, model.autoCacheText, auto: model.config.run.auto), width: 120)
                 .disabled(model.config.run.auto)
                 .help("SSD cache for KV pages and GDN states, e.g. 16G; 0 turns it off. With Auto on, the engine sizes it: a quarter of the volume's free space, up to 32G. A 64K context costs 2.0 GiB of pages here plus a 152 MiB state. The cache does not raise the context limit. Free disk on this volume: \(MachineInfo.gb(MachineInfo.freeDisk)).")
             LabeledField("Daily write limit", $model.config.run.maxCacheDiskWrites, width: 120, prompt: "e.g. 100G")
@@ -128,15 +128,6 @@ struct EngineTab: View {
     private var installedEngineText: String {
         let version = model.engineVersion ?? "not installed"
         return EngineInstaller.currentIsExternal ? "\(version) · Homebrew" : version
-    }
-
-    // While Auto is on the size field shows Auto's value and swallows edits (it is disabled —
-    // this binding just keeps the typed value untouched underneath).
-    private func autoAwareText(_ typed: Binding<String>, _ autoValue: String) -> Binding<String> {
-        Binding(
-            get: { model.config.run.auto ? autoValue : typed.wrappedValue },
-            set: { if !model.config.run.auto { typed.wrappedValue = $0 } }
-        )
     }
 
     private func chooseCacheDir() {

@@ -91,10 +91,10 @@ struct ModelTab: View {
                 }
             }
             .help("Size context, memory and KV precision from this Mac's GPU memory ceiling and the selected model's weights, and let the engine size the SSD cache. The greyed fields show what Auto picked; turn it off to use your own values.")
-            LabeledField("Max context", autoAwareText($model.config.run.maxContext, model.autoContextText), width: 120)
+            LabeledField("Max context", autoAwareText($model.config.run.maxContext, model.autoContextText, auto: model.config.run.auto), width: 120)
                 .disabled(model.config.run.auto)
                 .help("Context limit: a number with optional K, e.g. 100K or 131072. Lower frees KV memory. With Auto on, the app sizes it from this Mac's GPU memory and the model's weights, up to 262144 tokens.")
-            LabeledField("Max memory", autoAwareText($model.config.run.maxMemory, model.autoMemoryText), width: 120)
+            LabeledField("Max memory", autoAwareText($model.config.run.maxMemory, model.autoMemoryText, auto: model.config.run.auto), width: 120)
                 .disabled(model.config.run.auto)
                 .help("Cap on Metal allocations, e.g. 28G. Lower it to leave room for other GPU work. With Auto on, the app uses this Mac's GPU memory ceiling: \(MachineInfo.gb(MachineInfo.metalMaxWorkingSet)) here, of \(MachineInfo.gb(MachineInfo.physicalRAM)) physical RAM (recommendedMaxWorkingSetSize).")
             // The SSD cache (size, persistence, write limit, folder) lives on the Engine tab;
@@ -319,15 +319,6 @@ struct ModelTab: View {
         return (true, text)
     }
 
-    // While Auto is on the field shows Auto's value and swallows edits (it is disabled — this
-    // binding just keeps the typed value untouched underneath).
-    private func autoAwareText(_ typed: Binding<String>, _ autoValue: String) -> Binding<String> {
-        Binding(
-            get: { model.config.run.auto ? autoValue : typed.wrappedValue },
-            set: { if !model.config.run.auto { typed.wrappedValue = $0 } }
-        )
-    }
-
     // The KV picker follows the same rule: Auto's pick while Auto is on, the typed value below.
     private var kvSelection: Binding<String> {
         Binding(
@@ -366,6 +357,7 @@ struct ModelTab: View {
                         Image(systemName: "doc.on.doc")
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Copy the log to the clipboard")
                     .help("Copy the log to the clipboard")
                     .padding(6)
                 }
@@ -417,6 +409,11 @@ struct AddLocalModelSheet: View {
     // resets both.
     @State private var labelEdited = false
     @State private var apiEdited = false
+    // localStatus walks the model directory (localWeightsSize); it used to re-run on every
+    // keystroke because body re-evaluated. The walk now runs only when apiID/path/mmproj —
+    // the inputs it actually reads — change.
+    @State private var statusKey = ""
+    @State private var statusResult: (ok: Bool, text: String)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -463,12 +460,25 @@ struct AddLocalModelSheet: View {
         }
         .padding(20)
         .frame(width: 560)
+        .onChange(of: apiID) { refreshStatus() }
+        .onChange(of: path) { refreshStatus() }
+        .onChange(of: mmproj) { refreshStatus() }
+    }
+
+    private var statusKeyNow: String { apiID + "\u{1}" + path + "\u{1}" + mmproj }
+
+    private func refreshStatus() {
+        statusKey = statusKeyNow
+        statusResult = path.isEmpty
+            ? nil
+            : ModelTab.localStatus(SavedModel(id: apiID, label: label, path: path, mmproj: mmproj))
     }
 
     private var statusLine: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if !path.isEmpty {
-                let status = ModelTab.localStatus(SavedModel(id: apiID, label: label, path: path, mmproj: mmproj))
+            // Cached (refreshStatus): the directory walk must not re-run on Name/API-ID
+            // keystrokes or the model's per-second republish while the sheet is open.
+            if !path.isEmpty, statusKey == statusKeyNow, let status = statusResult {
                 Text(status.text)
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(status.ok ? Color.secondary : Color.red)

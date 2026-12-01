@@ -2,13 +2,11 @@ import SwiftUI
 
 struct StageChipsRow: View {
     @EnvironmentObject var model: AppModel
-    var flexibleWidth = true  // trailing Spacer fills the container; off inside toolbars
 
     var body: some View {
         HStack(spacing: 8) {
             chip("prefill", active: model.currentStage == .prefill)
             chip("generation", active: model.currentStage == .decode)
-            if flexibleWidth { Spacer() }
         }
         .help("Live request stage from the 1s status poll. Green = active right now: prefill while a prompt is read, generation while tokens come out.")
     }
@@ -39,32 +37,49 @@ struct StageChipsRow: View {
 // title-bar strip so it works from every tab.
 struct ServerToolbarControls: View {
     @EnvironmentObject var model: AppModel
+    @State private var portDraft = ""
+    @FocusState private var portFocused: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             contextSlot
                 .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
-            StageChipsRow(flexibleWidth: false)
+            StageChipsRow()
                 .fixedSize(horizontal: true, vertical: false)
             HStack(spacing: 6) {
                 Text("http://" + endpointHost + ":")
                     .font(.system(.caption, design: .monospaced))
                     .help("The endpoint other services connect to. OpenAI-compatible API under /v1, Anthropic under /v1/messages. With “Serve on LAN” on (Serve tab) this shows this Mac's LAN address so you can copy it for other machines; 0.0.0.0 means the toggle is on but no network is leased yet.")
-                // String ports: Text interpolation of an Int applies locale number formatting,
-                // which grouped the port as "8,095".
-                TextField("", value: $model.config.run.port, format: .number.grouping(.never))
+                // Draft-based, like the settings fields: the bar repaints on the 1 s status
+                // poll, and a TextField(value:format:) re-parses mid-keystroke and wrote the
+                // config per keystroke. The draft commits on Enter or focus loss; text that is
+                // not a number restores the current port. Red text is portValid's, so an
+                // out-of-range port still shows and Start stays disabled.
+                TextField("", text: $portDraft)
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
                     .frame(width: 52)
                     .foregroundStyle(model.portValid ? Color.primary : Color.red)
+                    .focused($portFocused)
+                    .onSubmit(commitPort)
+                    .onChange(of: portFocused) { _, editing in
+                        if !editing { commitPort() }
+                    }
                     .help("HTTP port of the server. Splash's own default is 8000; the app uses \(RunConfig.defaultPort). Change if something else owns the port. Editable while running; an edit is a pending change for Apply & Restart.")
+                    .onAppear { portDraft = String(model.config.run.port) }
+                    // Follows the model while unfocused: Apply & Restart, a hand edit of the
+                    // config file or a model switch can all rewrite the port under the field.
+                    .onChange(of: model.config.run.port) { _, new in
+                        if !portFocused { portDraft = String(new) }
+                    }
                 Button {
                     copyToClipboard(endpoint)
                 } label: {
                     Image(systemName: "doc.on.doc")
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Copy the endpoint URL")
                 .help("Copy the endpoint URL")
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -91,6 +106,16 @@ struct ServerToolbarControls: View {
     }
 
     private var endpoint: String { "http://" + endpointHost + ":" + String(model.config.run.port) }
+
+    private func commitPort() {
+        let typed = portDraft.trimmingCharacters(in: .whitespaces)
+        guard let port = Int(typed) else {
+            portDraft = String(model.config.run.port)   // not a number: restore the current port
+            return
+        }
+        model.config.run.port = port
+        portDraft = String(port)
+    }
 
     // One slot, switched in place: the engine install / model load progress while getting to
     // ready, the KV context gauge once ready, and the plain server state with an empty gauge
@@ -303,7 +328,7 @@ struct SliderNumberField: View {
     private var clampedBinding: Binding<Double> {
         Binding(
             get: { value },
-            set: { value = Self.snap($0, range: range, step: step) }
+            set: { value = snap($0, range: range, step: step) }
         )
     }
 
@@ -314,15 +339,8 @@ struct SliderNumberField: View {
             draft = Self.text(value, digits: digits)   // not a number: restore the current value
             return
         }
-        value = Self.snap(parsed, range: range, step: step)
+        value = snap(parsed, range: range, step: step)
         draft = Self.text(value, digits: digits)
-    }
-
-    static func snap(_ v: Double, range: ClosedRange<Double>, step: Double) -> Double {
-        let clamped = min(max(v, range.lowerBound), range.upperBound)
-        guard step > 0 else { return clamped }
-        let snapped = (clamped / step).rounded() * step
-        return min(max(snapped, range.lowerBound), range.upperBound)
     }
 
     // "1", "0.95", "0.7" — trailing zeros trimmed, so the display matches what the formatted
@@ -422,6 +440,9 @@ struct TimeSeriesChart<S>: View {
     private let bracketHeight: CGFloat = 20
 
     var body: some View {
+        // The per-series extract + p90 sort used to run inside the Canvas closure — once per
+        // draw pass. Hoisted here they run once per body evaluation instead.
+        let series = preparedSeries
         VStack(alignment: .leading, spacing: 6) {
             Canvas { ctx, size in
                 let plotH = max(0, size.height - bracketHeight)
@@ -443,20 +464,15 @@ struct TimeSeriesChart<S>: View {
                 let span = CGFloat(Double(max(1, samples.count - 1)))
                 let xAt = { (i: Int) in CGFloat(Double(i)) / span * size.width }
 
-                for def in defs {
-                    let vals = samples.map(def.extract)
-                    let present = vals.compactMap { $0 }
-                    guard !present.isEmpty else { continue }
-                    let scale = def.fullScale ?? p90(present)
-                    guard scale > 0 else { continue }
+                for s in series {
                     var path = Path()
                     var started = false
-                    for (i, v) in vals.enumerated() {
+                    for (i, v) in s.vals.enumerated() {
                         guard let v else {
                             started = false
                             continue
                         }
-                        let clamped = min(v / scale, 1.0)
+                        let clamped = min(v / s.scale, 1.0)
                         let x = xAt(i)
                         let y = plotH * 0.96 - CGFloat(clamped) * plotH * 0.92
                         if started {
@@ -466,7 +482,7 @@ struct TimeSeriesChart<S>: View {
                             started = true
                         }
                     }
-                    ctx.stroke(path, with: .color(def.color), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                    ctx.stroke(path, with: .color(s.color), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
                 }
 
                 drawBracket(ctx: ctx, width: size.width, plotH: plotH)
@@ -546,6 +562,26 @@ struct TimeSeriesChart<S>: View {
             let x1 = max(xAt(r.through) + segWidth, x0 + 2)
             let rect = CGRect(x: x0, y: stripY, width: x1 - x0, height: stripH)
             ctx.fill(Path(rect), with: .color(color.opacity(0.8)))
+        }
+    }
+
+    // One entry per drawable series: the extracted values and the scale to draw them
+    // against, computed once per body evaluation (defs with no data or a non-positive
+    // scale are dropped, as the old in-canvas guards did).
+    private struct PreparedSeries {
+        let vals: [Double?]
+        let scale: Double
+        let color: Color
+    }
+
+    private var preparedSeries: [PreparedSeries] {
+        defs.compactMap { def in
+            let vals = samples.map(def.extract)
+            let present = vals.compactMap { $0 }
+            guard !present.isEmpty else { return nil }
+            let scale = def.fullScale ?? p90(present)
+            guard scale > 0 else { return nil }
+            return PreparedSeries(vals: vals, scale: scale, color: def.color)
         }
     }
 

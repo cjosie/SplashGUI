@@ -6,13 +6,17 @@ import AppKit
 // client configs that carry the app's per-request sampling. Up top the short stack (Effort +
 // Timing) sits left of the tall Access card so the columns end near-equal (the old Requests card
 // left ~300 pt of dead space under Access); below, two full-width boxes: the limit fields tiled
-// by LazyVGrid (2-up on a small window, 4-up on the default), then Client configs. Engine
+// by LazyVGrid (3-up at the minimum window width, 4-up at the default one), then Client configs.
+// Engine
 // hardware (SSD cache, Neural Engine) is on the Engine tab; anything that IS the model is on
 // the Model tab.
 struct ServeTab: View {
     @EnvironmentObject var model: AppModel
-    @State private var client: ProviderClient = .opencode
-    @State private var useLAN = false
+    // The client picker and LAN toggle live in AppModel (serveClient/serveUseLAN): @State
+    // here reset to the defaults on every tab switch.
+    // The generated config text is rebuilt only when one of its inputs changes (configKeyNow),
+    // not on every render — the 1 s status poll repaints this tab while the server runs.
+    @State private var configText = ""
 
     var body: some View {
         SettingsPage {
@@ -167,8 +171,9 @@ struct ServeTab: View {
         }
     }
 
-    // Full-width on purpose: the narrow limit fields tile 2-up at the minimum window width and
-    // 4-up at the default one, which is what keeps the top row's columns near-equal height.
+    // Full-width on purpose: the narrow limit fields tile 3-up at the minimum window width
+    // (1040) and 4-up at the default one (1240) — the 230 pt adaptive minimum is what makes
+    // it so — which is what keeps the top row's columns near-equal height.
     private var limitsSection: some View {
         SettingsSection("Limits & concurrency") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], alignment: .leading, spacing: 12) {
@@ -216,7 +221,7 @@ struct ServeTab: View {
 
     private var samplingColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle("Use LAN IP for other machines", isOn: $useLAN)
+            Toggle("Use LAN IP for other machines", isOn: $model.serveUseLAN)
                 .disabled(!lanConfigAvailable)
                 .help("Write the configs with this Mac's LAN address instead of 127.0.0.1, so another machine on the same network can point at this server. Needs Serve on LAN (above). The API has no key, so only use it on a trusted network.")
             if !model.config.run.lanAccess {
@@ -225,7 +230,7 @@ struct ServeTab: View {
                     .foregroundStyle(.secondary)
             } else if let ip = MachineInfo.lanIPv4Address {
                 // verbatim: a LocalizedStringKey Text would group the port as "8,095".
-                Text(verbatim: useLAN
+                Text(verbatim: model.serveUseLAN
                      ? "Configs point at http://\(ip):\(model.config.run.port). Keep this Mac on the same network."
                      : "Configs point at http://127.0.0.1:\(model.config.run.port) (this Mac). Turn the toggle on for another machine.")
                     .font(.caption2)
@@ -243,44 +248,34 @@ struct ServeTab: View {
             }
             SamplingFieldRow(label: "Temperature",
                              value: clamped($model.config.sampling.temperature, 0...2),
-                             enabled: client.carries(.temperature),
+                             enabled: model.serveClient.carries(.temperature),
                              help: "Sampling temperature, 0 = greedy (deterministic). Every model card in the catalog recommends 1.0 for thinking mode, and the app starts there. Written into the client config; each model keeps its own value.")
             SamplingFieldRow(label: "Top-p",
                              value: clamped($model.config.sampling.topP, 0...1),
-                             enabled: client.carries(.topP),
+                             enabled: model.serveClient.carries(.topP),
                              help: "Nucleus sampling cutoff: keep the smallest set of tokens whose probabilities sum to top-p. The model cards recommend 0.95.")
             SamplingFieldRow(label: "Top-k",
                              value: clamped(Binding(
                                 get: { Double(model.config.sampling.topK) },
                                 set: { model.config.sampling.topK = Int($0.rounded()) }), 1...100),
                              digits: 0,
-                             enabled: client.carries(.topK),
+                             enabled: model.serveClient.carries(.topK),
                              help: "Keep only the k most likely tokens before sampling. The model cards recommend 20; Splash honours larger values (verified to 200).")
             SamplingFieldRow(label: "Presence penalty",
                              value: clamped($model.config.sampling.presencePenalty, -2...2),
-                             enabled: client.carries(.presencePenalty),
+                             enabled: model.serveClient.carries(.presencePenalty),
                              help: "Penalizes tokens that have already appeared, which curbs repetition. Splash accepts −2 to 2. The Qwen3.8 card asks for 1.5 with thinking off.")
             SamplingFieldRow(label: "Min-p",
                              value: clamped($model.config.sampling.minP, 0...1),
-                             enabled: client.carries(.minP),
+                             enabled: model.serveClient.carries(.minP),
                              help: "Drops tokens whose probability is below this fraction of the most likely token's. Splash accepts 0 to 1. The Bonsai card asks for 0.05 in thinking mode.")
-            HStack(spacing: 10) {
-                Text("Max Output Tokens")
-                    .lineLimit(1)
-                    .frame(width: samplingLabelWidth, alignment: .leading)
-                OptionalNumberField(value: $model.config.sampling.maxTokens, placeholder: "unlimited", fallback: 4096)
-                    .disabled(!client.carries(.maxTokens))
-                    .opacity(client.carries(.maxTokens) ? 1 : 0.4)
-                Spacer()
-            }
-            .help("Cap on total generated tokens: reasoning AND visible output both count. The app sends no requests itself, and none of the supported client configs carries a per-request output cap: OpenCode reserves output space from the context limit in the config beside this column.")
             HStack(spacing: 10) {
                 Text("Seed")
                     .lineLimit(1)
                     .frame(width: samplingLabelWidth, alignment: .leading)
                 OptionalNumberField(value: $model.config.sampling.seed, placeholder: "random", fallback: 42)
-                    .disabled(!client.carries(.seed))
-                    .opacity(client.carries(.seed) ? 1 : 0.4)
+                    .disabled(!model.serveClient.carries(.seed))
+                    .opacity(model.serveClient.carries(.seed) ? 1 : 0.4)
                 Spacer()
             }
             .help("Fixed seed reproduces outputs, reliably only when the request runs alone with identical cached prefixes; concurrency changes batching and can change results. Written into the OpenCode config's model options and Pi's samplingParams.")
@@ -312,20 +307,20 @@ struct ServeTab: View {
     private var configColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
             // The client list as tabs directly over the JSON it regenerates.
-            Picker("Client", selection: $client) {
+            Picker("Client", selection: $model.serveClient) {
                 ForEach(ProviderClient.allCases) { c in
                     Text(c.rawValue).tag(c)
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .help(client.tooltip)
+            .help(model.serveClient.tooltip)
             Text(configCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
-                Text(model.clientConfigText(for: client, useLAN: useLAN))
+                Text(configText)
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -340,42 +335,78 @@ struct ServeTab: View {
             )
             HStack(spacing: 10) {
                 Button("Copy") {
-                    copyToClipboard(model.clientConfigText(for: client, useLAN: useLAN))
+                    copyToClipboard(configText)
                 }
                 Button("Save…") { saveConfig() }
                 Spacer()
             }
-            if client == .opencode {
+            if model.serveClient == .opencode {
                 Text("Paste the providers block into ~/.config/opencode/opencode.jsonc. It adds SplashGUI to /models and its efforts to /variants; it does not set your default model, small model, or agents.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if client == .zed {
+            if model.serveClient == .zed {
                 Text("Zed keeps API keys out of settings.json: export SPLASH_API_KEY=local before launching Zed.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if client == .claudeCode {
+            if model.serveClient == .claudeCode {
                 Text("Merge the env block into ~/.claude/settings.json, and unset ANTHROPIC_API_KEY in the shell so Claude Code uses the local token.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if client == .codex {
+            if model.serveClient == .codex {
                 Text("Add this to ~/.codex/config.toml, and export SPLASH_API_KEY=local before launching Codex.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if client == .pi {
+            if model.serveClient == .pi {
                 Text("Merge the providers block into ~/.pi/agent/models.json. `splash pi` writes the same entry and launches Pi with --provider splash. Sampling rides in samplingParams; the card's thinking-off set rides in samplingParamsByThinkingLevel.off.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .onAppear { refreshConfigText() }
+        // The text embeds the port, sampling, served name and model ID as well as the client
+        // and LAN toggle, so the key covers all of them: the cache rebuilds when any input
+        // changes, never on the 1 s poll repaints.
+        .onChange(of: configKeyNow) { refreshConfigText() }
+    }
+
+    // The inputs clientConfigText embeds; Equatable so one onChange watches them all.
+    private struct ConfigKey: Equatable {
+        let client: ProviderClient
+        let useLAN: Bool
+        let port: Int
+        let sampling: SamplingDefaults
+        let servedModelName: String
+        let modelID: String
+        let lanAccess: Bool
+        let languageOnly: Bool
+        let modalities: [String]?
+        let rendersLaterSystem: Bool?
+    }
+
+    private var configKeyNow: ConfigKey {
+        ConfigKey(client: model.serveClient,
+                  useLAN: model.serveUseLAN,
+                  port: model.config.run.port,
+                  sampling: model.config.sampling,
+                  servedModelName: model.config.run.servedModelName,
+                  modelID: model.config.run.modelID,
+                  lanAccess: model.config.run.lanAccess,
+                  languageOnly: model.config.run.languageOnly,
+                  modalities: model.status?.inputModalities,
+                  rendersLaterSystem: model.status?.rendersLaterSystem)
+    }
+
+    private func refreshConfigText() {
+        configText = model.clientConfigText(for: model.serveClient, useLAN: model.serveUseLAN)
     }
 
     private var lanConfigAvailable: Bool {
@@ -383,7 +414,7 @@ struct ServeTab: View {
     }
 
     private var configCaption: String {
-        var text = client.configCaption
+        var text = model.serveClient.configCaption
         if model.providerContextTokens.estimate {
             text += " · the context limit is an estimate until the server runs"
         }
@@ -415,17 +446,17 @@ struct ServeTab: View {
     private func clamped(_ value: Binding<Double>, _ range: ClosedRange<Double>) -> Binding<Double> {
         Binding(
             get: { value.wrappedValue },
-            set: { value.wrappedValue = min(max($0, range.lowerBound), range.upperBound) }
+            set: { value.wrappedValue = snap($0, range: range) }
         )
     }
 
     private func saveConfig() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = client.saveName
-        panel.allowedContentTypes = client == .codex ? [.plainText] : [.json]
+        panel.nameFieldStringValue = model.serveClient.saveName
+        panel.allowedContentTypes = model.serveClient == .codex ? [.plainText] : [.json]
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            try? model.clientConfigText(for: client, useLAN: useLAN).write(to: url, atomically: true, encoding: .utf8)
+            try? configText.write(to: url, atomically: true, encoding: .utf8)
         }
     }
 }

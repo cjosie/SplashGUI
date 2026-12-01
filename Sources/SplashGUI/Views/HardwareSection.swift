@@ -195,24 +195,16 @@ struct HardwareSection: View {
         return parts.joined(separator: " · ")
     }
 
-    // Card chrome identical to the shared Card view, but as a builder so the prompt/failed
-    // states can bolt a trailing button under it without Card growing a button parameter
-    // every other card would carry.
+    // The faceless half of a Card, for the prompt/pending/failed states: the shared text
+    // stack (CardTexts), no face — the wrapper applies cardFace() (or nothing, for the
+    // pending state), and a trailing button bolts on under it without Card growing a button
+    // parameter every other card would carry.
     private func chrome(title: String, value: String?, note: String, help: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value ?? "–")
-                .font(.system(.title3, design: .monospaced))
-                .fontWeight(.medium)
-            Text(note.isEmpty ? " " : note)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1, reservesSpace: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .help(help)
+        CardTexts(title: title, value: value, note: note)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .help(help)
     }
 }
 

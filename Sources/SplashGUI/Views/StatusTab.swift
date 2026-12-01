@@ -299,18 +299,12 @@ struct StatusTab: View {
     }
 }
 
-struct Card: View {
+// The card's text stack (title, value, one reserved note line), shared by Card and the
+// hardware row's faceless chrome (HardwareSection) so the two cannot drift.
+struct CardTexts: View {
     let title: String
     let value: String?
     var note: String = ""
-    var help: String = ""
-
-    init(_ title: String, _ value: String?, note: String = "", help: String = "") {
-        self.title = title
-        self.value = value
-        self.note = note
-        self.help = help
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -325,17 +319,35 @@ struct Card: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1, reservesSpace: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .cornerRadius(8)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
-        )
-        .modifier(HelpIfNotEmpty(help))
+    }
+}
+
+struct Card: View {
+    let title: String
+    let value: String?
+    var note: String = ""
+    var help: String = ""
+
+    init(_ title: String, _ value: String?, note: String = "", help: String = "") {
+        self.title = title
+        self.value = value
+        self.note = note
+        self.help = help
+    }
+
+    var body: some View {
+        CardTexts(title: title, value: value, note: note)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+            )
+            .modifier(HelpIfNotEmpty(help))
     }
 }
 

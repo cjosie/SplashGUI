@@ -7,6 +7,25 @@ func copyToClipboard(_ text: String) {
     NSPasteboard.general.setString(text, forType: .string)
 }
 
+// Clamp a Double into a closed range, optionally snapping to a step (step <= 0 = clamp only).
+// Shared by ServeTab's sampling rows (clamp only) and SliderNumberField (clamp + snap).
+func snap(_ v: Double, range: ClosedRange<Double>, step: Double = 0) -> Double {
+    let clamped = min(max(v, range.lowerBound), range.upperBound)
+    guard step > 0 else { return clamped }
+    let snapped = (clamped / step).rounded() * step
+    return min(max(snapped, range.lowerBound), range.upperBound)
+}
+
+// While Auto is on, a size field shows Auto's value and swallows edits (the field is
+// disabled — the binding just keeps the typed value untouched underneath). Shared by the
+// Model tab (context, memory) and the Engine tab (cache size).
+func autoAwareText(_ typed: Binding<String>, _ autoValue: String, auto: Bool) -> Binding<String> {
+    Binding(
+        get: { auto ? autoValue : typed.wrappedValue },
+        set: { if !auto { typed.wrappedValue = $0 } }
+    )
+}
+
 // macOS's grouped FormStyle centers its rows in a fixed ~704pt column, leaving large dead
 // margins on a wide window. These keep the grouped-form look (header + rounded card) while
 // letting the cards fill the detail column.
@@ -53,6 +72,9 @@ struct StringListEditor: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            // Index-keyed on purpose: the rows carry no per-row @State, and a UUID-wrapper
+            // synced from [String] in both directions would fight the text field mid-keystroke
+            // when values change externally (import, reset) — not worth it for a 2–4 row list.
             ForEach(values.indices, id: \.self) { i in
                 HStack(spacing: 6) {
                     TextField(prompt, text: $values[i])
@@ -65,6 +87,7 @@ struct StringListEditor: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove this entry")
                     .help("Remove this entry")
                 }
             }
