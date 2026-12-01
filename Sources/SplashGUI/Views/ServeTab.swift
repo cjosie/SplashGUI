@@ -267,7 +267,7 @@ struct ServeTab: View {
             HStack(spacing: 10) {
                 Text("Max Output Tokens")
                     .lineLimit(1)
-                    .frame(width: 112, alignment: .leading)
+                    .frame(width: samplingLabelWidth, alignment: .leading)
                 OptionalNumberField(value: $model.config.sampling.maxTokens, placeholder: "unlimited", fallback: 4096)
                     .disabled(!client.carries(.maxTokens))
                     .opacity(client.carries(.maxTokens) ? 1 : 0.4)
@@ -277,7 +277,7 @@ struct ServeTab: View {
             HStack(spacing: 10) {
                 Text("Seed")
                     .lineLimit(1)
-                    .frame(width: 112, alignment: .leading)
+                    .frame(width: samplingLabelWidth, alignment: .leading)
                 OptionalNumberField(value: $model.config.sampling.seed, placeholder: "random", fallback: 42)
                     .disabled(!client.carries(.seed))
                     .opacity(client.carries(.seed) ? 1 : 0.4)
@@ -430,6 +430,9 @@ struct ServeTab: View {
     }
 }
 
+// The sampling column's label width, shared by every field in it so the fields align.
+private let samplingLabelWidth: CGFloat = 112
+
 // One sampling row: label (112 pt, shared so the fields align) + numeric text field, greyed
 // when the selected client cannot carry the value.
 // Local draft text, committed on Enter or focus loss — deliberately not TextField(value:format:).
@@ -451,7 +454,7 @@ private struct SamplingFieldRow: View {
         HStack(spacing: 10) {
             Text(label)
                 .lineLimit(1)
-                .frame(width: 112, alignment: .leading)
+                .frame(width: samplingLabelWidth, alignment: .leading)
             TextField("", text: $draft)
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)

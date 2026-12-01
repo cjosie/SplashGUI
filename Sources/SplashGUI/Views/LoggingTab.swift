@@ -157,12 +157,25 @@ private struct SessionRow: View {
     let record: SessionRecord
     @State private var open = false
 
+    // Built once and shared by every row: a DateFormatter constructed per row per body
+    // evaluation cost a formatter build on every 1 s republish, up to 20 rows at once.
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
     var body: some View {
         DisclosureGroup(isExpanded: $open) {
-            Text(prettyJSON)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            // The pretty JSON exists only for the EXPANDED row. The tab republishes every
+            // 1 s, so encoding the whole record in the collapsed path would re-run up to
+            // 20 full JSONEncoder passes per tick; collapsed rows never need it.
+            if open {
+                Text(prettyJSON)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         } label: {
             HStack(spacing: 10) {
                 Text(time).font(.caption.monospaced())
@@ -181,9 +194,7 @@ private struct SessionRow: View {
     }
 
     private var time: String {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss"
-        return f.string(from: record.tsStart)
+        Self.timeFormatter.string(from: record.tsStart)
     }
 
     private var prettyJSON: String {

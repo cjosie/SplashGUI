@@ -133,7 +133,7 @@ struct HardwareSection: View {
             Button("Turn off hardware stats") { model.config.hardwareStatsEnabled = false }
         }
 
-        // Power / heat / utilization on the same 1 s cadence the engine chart samples at 2 s:
+        // Power / heat / utilization on the same 1 s cadence the engine chart samples at:
         // reading a tok/s dip against a power or clock line is the whole point of the module.
         TimeSeriesChart(samples: sampler.history, defs: [
             .init(name: "Power", color: .yellow,

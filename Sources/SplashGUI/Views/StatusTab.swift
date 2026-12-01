@@ -228,7 +228,7 @@ struct StatusTab: View {
             .init(name: "Decode tok/s", color: .blue,
                   extract: { $0.decodeTps }, format: { String(format: "%.0f", $0) })
         ], stages: { $0.stage },
-           helpText: "Rolling window (8 min at 2s cadence) of /status samples taken only while the server is actively prefilling or decoding; idle periods leave gaps. Each line scales to the 90th percentile of its own values so bursts don't flatten the rest. The strip below shows request stages: orange prefill, green generation.")
+           helpText: "Rolling window (8 min at 1s cadence) of /status samples taken only while the server is actively prefilling or decoding; idle periods leave gaps. Each line scales to the 90th percentile of its own values so bursts don't flatten the rest. The strip below shows request stages: orange prefill, green generation.")
     }
 
     private func maximaText(_ fiveMin: Double?, _ session: Double?) -> String {

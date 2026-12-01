@@ -10,7 +10,7 @@ struct StageChipsRow: View {
             chip("generation", active: model.currentStage == .decode)
             if flexibleWidth { Spacer() }
         }
-        .help("Live request stage from the 2s status poll. Green = active right now: prefill while a prompt is read, generation while tokens come out.")
+        .help("Live request stage from the 1s status poll. Green = active right now: prefill while a prompt is read, generation while tokens come out.")
     }
 
     private func chip(_ label: String, active: Bool) -> some View {
@@ -137,7 +137,7 @@ struct ServerToolbarControls: View {
                     .progressViewStyle(.linear)
                     .tint(fraction > 0.9 ? .orange : .accentColor)
             }
-            .help("Tokens held by active requests' KV out of the granted window (server pool gauge, updated on the 2s status poll). While the server starts, this shows the download and load progress instead.")
+            .help("Tokens held by active requests' KV out of the granted window (server pool gauge, updated on the 1s status poll). While the server starts, this shows the download and load progress instead.")
         } else {
             VStack(alignment: .leading, spacing: 3) {
                 Text(slotStatusLabel)
@@ -256,6 +256,11 @@ struct SegmentBar: View {
     }
 }
 
+// Slider + numeric field for a Double. The text field is draft-based (commit on Enter/focus
+// loss), deliberately not TextField(value:format:): while the server runs the tab repaints
+// on the 1s status poll, and a formatted field re-parses mid-keystroke — typing "0.35"
+// digit-by-digit used to lose the "." to a committed 0 (the 11-27 clobber). The slider
+// keeps its live snapping binding; the text follows it while unfocused.
 struct SliderNumberField: View {
     let label: String
     @Binding var value: Double
@@ -263,18 +268,32 @@ struct SliderNumberField: View {
     var step: Double = 0.05
     var digits: Int = 2
 
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
     var body: some View {
         HStack(spacing: 10) {
             Text(label)
                 .lineLimit(1)
             Slider(value: clampedBinding, in: range)
-            TextField("", value: clampedBinding, format: .number.precision(.fractionLength(digits)))
+            TextField("", text: $draft)
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 70)
                 .monospacedDigit()
+                .focused($focused)
+                .onSubmit(commit)
+                .onChange(of: focused) { _, editing in
+                    if !editing { commit() }
+                }
         }
         .help(helpText)
+        .onAppear { draft = Self.text(value, digits: digits) }
+        // Focused means the typing belongs to the user; otherwise the field follows the
+        // model, since the slider writes it on every drag.
+        .onChange(of: value) { _, new in
+            if !focused { draft = Self.text(new, digits: digits) }
+        }
     }
 
     var helpText: String {
@@ -288,11 +307,33 @@ struct SliderNumberField: View {
         )
     }
 
+    private func commit() {
+        let typed = draft.trimmingCharacters(in: .whitespaces)
+                        .replacingOccurrences(of: ",", with: ".")
+        guard let parsed = Double(typed) else {
+            draft = Self.text(value, digits: digits)   // not a number: restore the current value
+            return
+        }
+        value = Self.snap(parsed, range: range, step: step)
+        draft = Self.text(value, digits: digits)
+    }
+
     static func snap(_ v: Double, range: ClosedRange<Double>, step: Double) -> Double {
         let clamped = min(max(v, range.lowerBound), range.upperBound)
         guard step > 0 else { return clamped }
         let snapped = (clamped / step).rounded() * step
         return min(max(snapped, range.lowerBound), range.upperBound)
+    }
+
+    // "1", "0.95", "0.7" — trailing zeros trimmed, so the display matches what the formatted
+    // field used to show (fractionLength 0...digits).
+    private static func text(_ v: Double, digits: Int) -> String {
+        let s = String(format: "%.\(digits)f", v)
+        guard digits > 0, s.contains(".") else { return s }
+        var out = Substring(s)
+        while out.last == "0" { out = out.dropLast() }
+        if out.last == "." { out = out.dropLast() }
+        return String(out)
     }
 }
 
