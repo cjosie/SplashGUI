@@ -60,7 +60,7 @@ struct StockImport {
                 out.run.modelID = stock.model
                 changes.append("model → \(stock.model)")
             } else {
-                skipped.append("model \(stock.model) — not an ID this app can serve")
+                skipped.append("model \(stock.model) - not an ID this app can serve")
             }
         }
         for path in stock.localModels { addLocal(path, to: &out, changes: &changes) }
@@ -74,7 +74,7 @@ struct StockImport {
             case "--port":
                 if let p = Int(value), (1...65535).contains(p) {
                     out.run.port = p; changes.append("port → \(p)")
-                } else { skipped.append("\(flag) \(value) — not a port") }
+                } else { skipped.append("\(flag) \(value) - not a port") }
             case "--max-context": out.run.maxContext = value; typedServe = true; changes.append("max context → \(value)")
             case "--max-memory": out.run.maxMemory = value; typedServe = true; changes.append("max memory → \(value)")
             case "--kv-format" where value == "bf16" || value == "int8":
@@ -83,7 +83,7 @@ struct StockImport {
             case "--language-only" where value == "true": out.run.languageOnly = true; changes.append("language only on")
             case "--decode-share":
                 if let d = Double(value) { out.run.decodeShare = d; changes.append("decode share → \(value)") }
-                else { skipped.append("\(flag) \(value) — not a number") }
+                else { skipped.append("\(flag) \(value) - not a number") }
             case "--host" where value == "0.0.0.0": out.run.lanAccess = true; changes.append("serve on LAN")
             case "--default-reasoning-effort":
                 out.run.defaultReasoningEffort = value
@@ -100,7 +100,7 @@ struct StockImport {
                 if let first = names.first {
                     out.run.servedModelName = first
                     changes.append(names.count > 1
-                                   ? "served name → \(first) (\(names.count - 1) extra names dropped — this app serves one)"
+                                   ? "served name → \(first) (\(names.count - 1) extra names dropped - this app serves one)"
                                    : "served name → \(first)")
                 }
             case "--announce-served-name" where value == "true": out.run.announceServedName = true; changes.append("report served name")
@@ -160,13 +160,13 @@ struct StockImport {
             case "--api-key":
                 // Stock keeps the key in the macOS Keychain, not these options; if one ever lands
                 // here, skip it WITHOUT echoing the secret value onto the confirm sheet.
-                skipped.append("--api-key — kept in Splash's Keychain; set your API key by hand here")
+                skipped.append("--api-key - kept in Splash's Keychain; set your API key by hand here")
             default: skipped.append("\(flag) \(value)")
             }
         }
         if typedServe {
             out.run.auto = false
-            changes.append("Auto sizing off — Splash held explicit serve values")
+            changes.append("Auto sizing off - Splash held explicit serve values")
         }
 
         // The Chat's per-model effort, used only when the serve-wide flag said nothing. Ours is
@@ -181,7 +181,7 @@ struct StockImport {
         // Stock ran on its default port unless the flag says otherwise; clients that were
         // pointed at it need to know this app kept its own.
         if stock.launchOptions["--port"] == nil, out.run.port != 8000 {
-            skipped.append("--port: Splash served 8000; this app keeps \(out.run.port) — set it if your clients point at 8000")
+            skipped.append("--port: Splash served 8000; this app keeps \(out.run.port) - set it if your clients point at 8000")
         }
 
         // The serve fields just written belong to the imported model: archive them as its

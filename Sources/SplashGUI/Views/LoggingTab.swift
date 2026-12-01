@@ -63,7 +63,7 @@ struct LoggingTab: View {
             }
             SettingsSection("Performance") {
                 Toggle("Log performance samples", isOn: $model.config.performanceLoggingEnabled)
-                    .help("Writes the same /status numbers the Status tab shows — TTFT, prefill/decode tok/s, draft acceptance, cache hit, scheduler and memory — to a JSONL day file while the server is prefilling or generating. It rides the existing status poll, so it adds no requests to the engine.")
+                    .help("Writes the same /status numbers the Status tab shows (TTFT, prefill/decode tok/s, draft acceptance, cache hit, scheduler and memory) to a JSONL day file while the server is prefilling or generating. It rides the existing status poll, so it adds no requests to the engine.")
                 HStack(spacing: 6) {
                     Text("Sample every")
                         .fixedSize(horizontal: true, vertical: false)

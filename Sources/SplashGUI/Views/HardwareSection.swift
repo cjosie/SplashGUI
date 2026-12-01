@@ -51,8 +51,8 @@ struct HardwareSection: View {
                    value: !probed ? "…" : found == nil ? "not installed" : "off",
                    note: !probed ? "checking for macmon…"
                        : (found.map { "macmon found: \($0.label)" }
-                           ?? "installs macmon \(Macmon.defaultPin.version) (MIT, ~1 MB) — or `brew install macmon`"),
-                   help: "Package power, core clocks, GPU, temperatures and fans, read sudoless through macmon — the open-source Apple Silicon monitor (MIT licensed). Nothing is downloaded or launched until you press Enable; macmon then runs as a child process of this app only while enabled.")
+                           ?? "installs macmon \(Macmon.defaultPin.version) (MIT, ~1 MB), or `brew install macmon`"),
+                   help: "Package power, core clocks, GPU, temperatures and fans, read sudoless through macmon, the open-source Apple Silicon monitor (MIT licensed). Nothing is downloaded or launched until you press Enable; macmon then runs as a child process of this app only while enabled.")
             HStack(spacing: 8) {
                 Spacer()
                 Button(probed && found == nil ? "Install & enable" : "Enable") {
@@ -76,7 +76,7 @@ struct HardwareSection: View {
     private func failedCard(_ msg: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             chrome(title: "Hardware stats", value: "unavailable", note: msg,
-                   help: msg + "\n\nRetry installs the pinned macmon if it is missing; a macmon that keeps crashing usually means a macOS update moved the counters — check for a newer SplashGUI.")
+                   help: msg + "\n\nRetry installs the pinned macmon if it is missing; a macmon that keeps crashing usually means a macOS update moved the counters. Check for a newer SplashGUI.")
             HStack(spacing: 8) {
                 Spacer()
                 Button("Retry") {
@@ -101,7 +101,7 @@ struct HardwareSection: View {
                  note: "cpu \(watts(s.cpuPower)) · gpu \(watts(s.gpuPower)) · ane \(watts(s.anePower))",
                  help: """
                  Power the package (CPU+GPU+ANE+DRAM controllers) is drawing right now, from \
-                 Apple's chip-level counters — the same source powermetrics reports. This is the \
+                 Apple's chip-level counters, the same source powermetrics reports. This is the \
                  compute number to watch during a generation run; it is not wall draw (the SMC \
                  system-total reading updates seconds behind load, so it is not shown here). \
                  Desktop adapters and battery flow are visible in `macmon pipe` output. \
@@ -110,7 +110,7 @@ struct HardwareSection: View {
             Card("CPU usage", pctBig(s.cpuActiveRatio),
                  note: clockNote(s),
                  help: """
-                 Share of the last second with at least one core active — the headline \
+                 Share of the last second with at least one core active, the headline \
                  busyness number. The line below gives each cluster's current clock; the \
                  per-cluster busy shares are in the chart underneath. Clusters idle down to \
                  their floor between tokens; a generation run should hold high usage and top \
@@ -118,14 +118,14 @@ struct HardwareSection: View {
                  """)
             Card("GPU usage", pctBig(s.gpuScaledRatio),
                  note: "\(s.gpuFreqMhz) MHz",
-                 help: "Frequency-weighted GPU utilization — how hard the GPU worked, counting how fast it ran. Inference load mostly shows up here: Splash runs compute on Metal. The clock line below is where the GPU idles between tokens. Session peak: \(sampler.maxima.gpuUtil.map { String(format: "%.0f%%", $0 * 100) } ?? "–").")
+                 help: "Frequency-weighted GPU utilization: how hard the GPU worked, counting how fast it ran. Inference load mostly shows up here: Splash runs compute on Metal. The clock line below is where the GPU idles between tokens. Session peak: \(sampler.maxima.gpuUtil.map { String(format: "%.0f%%", $0 * 100) } ?? "–").")
             Card("SoC temp", hottest(s).map { String(format: "%.0f °C", $0) },
                  note: tempNote(s),
                  help: """
-                 The HOTTEST part of the package right now — whichever of the CPU-core or GPU \
+                 The HOTTEST part of the package right now, whichever of the CPU-core or GPU \
                  sensor averages (SMC) is higher, with both spelled out on the line below and \
                  the first fan's RPM. Session peak: \(sampler.maxima.hottestTempC.map { String(format: "%.0f °C", $0) } ?? "–"). \
-                 Apple Silicon throttles well above this — treat it as a trend line, not an \
+                 Apple Silicon throttles well above this. Treat it as a trend line, not an \
                  alarm; the engine caps itself via the system thermal state anyway.
                  """)
         }
@@ -150,7 +150,7 @@ struct HardwareSection: View {
             .init(name: "GPU", color: .indigo,
                   extract: { $0.gpuScaledRatio }, format: { String(format: "%.0f%%", $0 * 100) },
                   peakValue: sampler.maxima.gpuUtil, fullScale: 1.0),
-        ], helpText: "Rolling 8 min of macmon hardware samples, one per second, continuous — idle time renders too (the flat baseline before a request is the reference line). Power is drawn against a real watt axis: the top is this Mac's LEARNED peak draw rounded up to the next 10 W — the highest package power ever recorded here, remembered across launches (no hard tables: the same chip draws different boost power in different machines). It only ever grows, so the idle baseline sinks toward the floor over the first few heavy runs. CPU/GPU utilization are fixed 0–100 %. Temperature keeps per-line 90th-percentile scaling, because a 32→36 °C drift has no meaningful absolute axis and would otherwise hide under the power spikes. The legend peak is the all-time power record (session peak for the other lines).")
+        ], helpText: "Rolling 8 min of macmon hardware samples, one per second, continuous; idle time renders too (the flat baseline before a request is the reference line). Power is drawn against a real watt axis: the top is this Mac's LEARNED peak draw rounded up to the next 10 W: the highest package power ever recorded here, remembered across launches (no hard tables: the same chip draws different boost power in different machines). It only ever grows, so the idle baseline sinks toward the floor over the first few heavy runs. CPU/GPU utilization are fixed 0–100 %. Temperature keeps per-line 90th-percentile scaling, because a 32→36 °C drift has no meaningful absolute axis and would otherwise hide under the power spikes. The legend peak is the all-time power record (session peak for the other lines).")
         }
     }
 

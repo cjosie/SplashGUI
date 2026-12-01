@@ -69,7 +69,7 @@ struct ServeTab: View {
                 title: "Allowed host names",
                 prompt: "e.g. host.docker.internal",
                 values: $model.config.run.allowedHosts)
-                .help("Extra HTTP Host names the server accepts (serve --allowed-host, repeatable). The engine's allow-list is its bind address plus loopback, so a client reaching it by any other name must be named here — e.g. host.docker.internal lets a Docker container on this Mac connect. The LAN address is added automatically when Serve on LAN is on; you do not need to list it. Restart to apply.")
+                .help("Extra HTTP Host names the server accepts (serve --allowed-host, repeatable). The engine's allow-list is its bind address plus loopback, so a client reaching it by any other name must be named here, e.g. host.docker.internal lets a Docker container on this Mac connect. The LAN address is added automatically when Serve on LAN is on; you do not need to list it. Restart to apply.")
             StringListEditor(
                 title: "Allowed origins",
                 prompt: "e.g. tauri://localhost",
@@ -136,7 +136,7 @@ struct ServeTab: View {
                 }
                 .labelsHidden()
                 .fixedSize()
-                .help("Force one reasoning effort on EVERY chat/responses/messages request whatever the request itself asks (serve --reasoning-effort); none turns thinking off. Leave off for normal use — it overrules the clients above, which is rarely what you want. The engine refuses both at once, so setting the override holds the Default effort back while it is on. Restart to apply.")
+                .help("Force one reasoning effort on EVERY chat/responses/messages request whatever the request itself asks (serve --reasoning-effort); none turns thinking off. Leave off for normal use. It overrules the clients above, which is rarely what you want. The engine refuses both at once, so setting the override holds the Default effort back while it is on. Restart to apply.")
                 Spacer()
             }
             StringListEditor(

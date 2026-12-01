@@ -377,7 +377,7 @@ extension HardwareSampler {
         stoppingByIntent = true
         process = nil
         readTask?.cancel(); readTask = nil
-        state = .failed("macmon output no longer decodes — its JSON format may have changed (a brew upgrade?). Check for a SplashGUI update.")
+        state = .failed("macmon output no longer decodes - its JSON format may have changed (a brew upgrade?). Check for a SplashGUI update.")
         p.terminate()
     }
 }

@@ -630,7 +630,7 @@ extension SessionProxy {
             var rec = record ?? SessionRecord(tsStart: Date(), path: "/v1/malformed")
             rec.error = "malformed"
             record = rec
-            onNote("logging: malformed request (\(note)) — traffic unaffected")
+            onNote("logging: malformed request (\(note)) - traffic unaffected")
         }
 
         // MARK: upstream → client

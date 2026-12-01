@@ -520,7 +520,7 @@ final class AppModel: ObservableObject {
             return "The vision projector no longer exists: \(mmproj). Re-attach it or clear it."
         }
         if !mmproj.isEmpty, languageOnly {
-            return "Language only refuses a vision projector — the engine rejects the pair. Turn Language only off or detach the projector."
+            return "Language only refuses a vision projector - the engine rejects the pair. Turn Language only off or detach the projector."
         }
         return nil
     }
@@ -812,7 +812,7 @@ final class AppModel: ObservableObject {
                     self.phase = .stopped
                     return
                 }
-                self.server.note("- engine: using the Homebrew install (\(externalVersion ?? "?")) — no download")
+                self.server.note("- engine: using the Homebrew install (\(externalVersion ?? "?")) - no download")
             } else if ensure {
                 do {
                     try await self.engine.ensureInstalled(

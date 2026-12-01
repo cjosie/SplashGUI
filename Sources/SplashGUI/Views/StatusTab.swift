@@ -119,7 +119,7 @@ struct StatusTab: View {
                 .init(name: "free", bytes: free, color: .secondary.opacity(0.25)),
             ],
             total: total,
-            help: "Space on the volume that holds the model store and the SSD cache tier. KV and states are the engine's persistent cache, measured as allocated bytes rather than the file sizes it reports: the slot files are sparse, so a KV arena sized in the tens of GB can cost a fraction of that on disk. Models is the Hugging Face download cache at ~/.cache/huggingface/hub, counted once per shared blob — it holds every model this Mac has pulled, not only Splash's catalog; the model now running is \(MachineInfo.gb(MachineInfo.cachedModelSize(model.effectiveModel ?? model.effectiveModelID))) of it. Engine tier: \(MachineInfo.bytesText(snap.diskUsed)) of \(MachineInfo.gb(snap.diskLimit)) limit, \(MachineInfo.bytesText(snap.diskWrittenLastHour)) written in the last hour, \(diskPersistentText(snap.diskPersistent)) (kept across restarts or not), KV spill \(snap.kvSpill ?? "none")."
+            help: "Space on the volume that holds the model store and the SSD cache tier. KV and states are the engine's persistent cache, measured as allocated bytes rather than the file sizes it reports: the slot files are sparse, so a KV arena sized in the tens of GB can cost a fraction of that on disk. Models is the Hugging Face download cache at ~/.cache/huggingface/hub, counted once per shared blob. It holds every model this Mac has pulled, not only Splash's catalog; the model now running is \(MachineInfo.gb(MachineInfo.cachedModelSize(model.effectiveModel ?? model.effectiveModelID))) of it. Engine tier: \(MachineInfo.bytesText(snap.diskUsed)) of \(MachineInfo.gb(snap.diskLimit)) limit, \(MachineInfo.bytesText(snap.diskWrittenLastHour)) written in the last hour, \(diskPersistentText(snap.diskPersistent)) (kept across restarts or not), KV spill \(snap.kvSpill ?? "none")."
         )
     }
 
@@ -185,7 +185,7 @@ struct StatusTab: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            .help("The engine's own budget accounting against the hard budget it was launched with. Segments are the engine's accounts — fixed (weights and fixed runtime), kv (the KV page pool), states (the linear-attention state cache); gray is headroom, what may still grow.")
+            .help("The engine's own budget accounting against the hard budget it was launched with. Segments are the engine's accounts: fixed (weights and fixed runtime), kv (the KV page pool), states (the linear-attention state cache); gray is headroom, what may still grow.")
         }
     }
 

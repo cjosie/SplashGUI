@@ -116,7 +116,7 @@ struct ModelTab: View {
             // Schema-10 model-shape pickers. Each shows the engine's own default as the first
             // segment; at that value nothing is passed on the command line.
             pickerRow("Weights", $model.config.run.weights, options: [("original", "original"), ("auto", "auto")])
-                .help("How this model's weights load (serve --weights). Original: weights load exactly as on-disk. Auto: BF16/F16 are loaded at Q8_0 — about half their memory and the bytes a token reads. Smaller tensors and MXFP8 tensors are left alone. Restart to apply.")
+                .help("How this model's weights load (serve --weights). Original: weights load exactly as on-disk. Auto: BF16/F16 are loaded at Q8_0, about half their memory and the bytes a token reads. Smaller tensors and MXFP8 tensors are left alone. Restart to apply.")
             if model.memoryKnobs.state {
                 pickerRow("Recurrent state", $model.config.run.stateFormat, options: [("fp32", "fp32"), ("bf16", "bf16")])
                     .help("Storage precision of the running requests' recurrent state (serve --state-format). bf16 halves each state's memory; cached states store int8 codes in either format unless Cached state below says exact. Restart to apply.")
@@ -124,7 +124,7 @@ struct ModelTab: View {
                     .help("Storage precision of the SSD-cached recurrent states (serve --cached-states). int8 takes about a quarter of an fp32 state, and a restored state can differ at near ties; exact keeps the Recurrent state format's own, so a restore is bit-for-bit. Restart to apply.")
             }
             pickerRow("Activations", $model.config.run.activations, options: [("engine default", ""), ("auto", "auto"), ("bf16", "bf16")])
-                .help("Activation precision (serve --activations). engine default: the model's own — bf16 for Inkling-2, auto for every other model, where auto rounds activations to 8 bits on the GPUs that multiply twice as fast that way (M5 and later). bf16 keeps every activation bf16, for evaluations and bf16 parity. Restart to apply.")
+                .help("Activation precision (serve --activations). engine default: the model's own, bf16 for Inkling-2, auto for every other model, where auto rounds activations to 8 bits on the GPUs that multiply twice as fast that way (M5 and later). bf16 keeps every activation bf16, for evaluations and bf16 parity. Restart to apply.")
             LabeledField("Thinking budget", $model.config.run.thinkingTokenBudget, width: 150)
                 .help("Thinking tokens for requests that set no budget of their own, e.g. 16384; when it runs out the thinking closes and the answer follows. Blank means no cap (the engine default). Restart to apply.")
             LabeledField("Thinking end text", $model.config.run.thinkingEndText, width: 220, prompt: "engine default")
@@ -195,10 +195,10 @@ struct ModelTab: View {
             HStack(spacing: 6) {
                 if SavedModel.validID(model.config.run.modelID) {
                     Button("Save to list") { saveCustomToList() }
-                        .help("Keeps this ID in the picker's Saved section, so switching away and back restores it with its own settings — no retyping.")
+                        .help("Keeps this ID in the picker's Saved section, so switching away and back restores it with its own settings, no retyping.")
                 }
                 Button("Add local model…") { showAddLocal = true }
-                    .help("Serve a GGUF file or model directory already on this Mac — no Hugging Face download.")
+                    .help("Serve a GGUF file or model directory already on this Mac, no Hugging Face download.")
                 Spacer()
             }
         }
@@ -489,7 +489,7 @@ struct AddLocalModelSheet: View {
                     .foregroundStyle(.red)
             }
             if !mmproj.isEmpty, model.config.run.languageOnly {
-                Text("Language only is on, which refuses a projector — turn it off on the Model tab or detach it.")
+                Text("Language only is on, which refuses a projector. Turn it off on the Model tab or detach it.")
                     .font(.caption)
                     .foregroundStyle(.red)
             }

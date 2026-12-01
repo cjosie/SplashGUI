@@ -39,7 +39,7 @@ struct EngineTab: View {
                 .fixedSize()
                 Spacer()
             }
-            .help("Pinned: always run the engine version this SplashGUI was released and tested with; bumping it takes a new app build. A Homebrew-installed engine at or above that version is used instead of downloading a copy. Homebrew: use the engine `brew install splash` put on this Mac, whatever version it is — `brew upgrade splash` updates it and no copy is downloaded. Latest: before every start, check GitHub's newest Splash release and install it (checksum verified against the release's own .sha256); if GitHub can't be reached the installed engine stays. Homebrew is not consulted here. Custom: install the exact build named by the three fields below.")
+            .help("Pinned: always run the engine version this SplashGUI was released and tested with; bumping it takes a new app build. A Homebrew-installed engine at or above that version is used instead of downloading a copy. Homebrew: use the engine `brew install splash` put on this Mac, whatever version it is. `brew upgrade splash` updates it and no copy is downloaded. Latest: before every start, check GitHub's newest Splash release and install it (checksum verified against the release's own .sha256); if GitHub can't be reached the installed engine stays. Homebrew is not consulted here. Custom: install the exact build named by the three fields below.")
             switch model.config.engineMode {
             case .pinned:
                 Toggle("Check for engine update on start", isOn: $model.config.checkEngineUpdate)
@@ -102,7 +102,7 @@ struct EngineTab: View {
             HStack(spacing: 12) {
                 Button("Clear SSD cache…") { confirmClearCache() }
                     .disabled(model.phase == .ready || model.phase == .starting)
-                    .help("Deletes the persistent SSD cache — cached KV pages and GDN states, rebuilt on the next run. Stop the server first: the engine holds the cache open.")
+                    .help("Deletes the persistent SSD cache: cached KV pages and GDN states, rebuilt on the next run. Stop the server first: the engine holds the cache open.")
                 if let clearStatus {
                     Text(clearStatus)
                         .font(.caption2)
