@@ -583,6 +583,17 @@ struct AppConfig: Codable, Equatable {
     // action (see Macmon.swift's OPTIONAL MODULE rule). Launching with it true re-starts the
     // sampler from an already-installed binary; it cannot download.
     var hardwareStatsEnabled: Bool = false
+    // Taskbar widget (menu bar readout) — OFF by default. Display-only: the widget reads
+    // AppModel state and HardwareSampler but can never launch or install macmon (the hardware
+    // section stays gated on the Status tab's consent path). `taskbarStats` is the Set of stat
+    // ids shown in the compact menu-bar TITLE; every stat NOT in it lives in the drop-down, so
+    // no stat is ever hidden entirely. Absent = the small default bar set (the master flag is
+    // the off switch).
+    var taskbarEnabled: Bool = false
+    var taskbarStats: Set<String> = Set(TaskbarStat.defaultBar.map { $0.rawValue })
+    // Stack related stats (prefill/decode, CPU/GPU, temp/fans) into a two-row title so the bar
+    // stays narrow. The numbers get small, so it is opt-in.
+    var taskbarStacked: Bool = false
 
     init() {}
 
@@ -597,6 +608,7 @@ struct AppConfig: Codable, Equatable {
         case loggingEnabled, loggingLanClients, loggingRetentionDays
         case performanceLoggingEnabled, performanceLogInterval
         case hardwareStatsEnabled
+        case taskbarEnabled, taskbarStats, taskbarStacked
     }
 
     init(from decoder: Decoder) throws {
@@ -621,6 +633,10 @@ struct AppConfig: Codable, Equatable {
         performanceLoggingEnabled = try c.decodeIfPresent(Bool.self, forKey: .performanceLoggingEnabled) ?? false
         performanceLogInterval = try c.decodeIfPresent(Int.self, forKey: .performanceLogInterval) ?? 5
         hardwareStatsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hardwareStatsEnabled) ?? false
+        taskbarEnabled = try c.decodeIfPresent(Bool.self, forKey: .taskbarEnabled) ?? false
+        taskbarStats = try c.decodeIfPresent(Set<String>.self, forKey: .taskbarStats)
+            ?? Set(TaskbarStat.defaultBar.map { $0.rawValue })
+        taskbarStacked = try c.decodeIfPresent(Bool.self, forKey: .taskbarStacked) ?? false
     }
 
     func enginePinOverride() -> EnginePin? {
@@ -1003,6 +1019,11 @@ final class ConfigStore {
             // defaults that match the engine's own (the tolerant decoder back-fills them), so no
             // value needs rewriting — this step only records that a ≥10 build has seen the config.
             cfg.run.schemaVersion = 10
+        }
+        if (cfg.run.schemaVersion ?? 1) < 11 {
+            // The taskbar widget is additive with defaults the tolerant decoder back-fills —
+            // this step only records that a ≥11 build has seen the config.
+            cfg.run.schemaVersion = 11
         }
     }
 

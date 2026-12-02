@@ -21,7 +21,7 @@ func runTests() {
     check("old config decodes — typed values survived",
           cfg.run.maxContext == "100K" && cfg.sampling.temperature == 0.23,
           "\(cfg.run.maxContext) / \(cfg.sampling.temperature)")
-    check("schemaVersion migrated to 10", cfg.run.schemaVersion == 10, "\(cfg.run.schemaVersion ?? -1)")
+    check("schemaVersion migrated to 11", cfg.run.schemaVersion == 11, "\(cfg.run.schemaVersion ?? -1)")
     let brew = EngineInstaller.externalEngineVersion()
     check("schema 7 prefers a Homebrew engine when one is installed",
           brew == nil ? cfg.engineMode == .pinned : cfg.engineMode == .homebrew,
@@ -49,7 +49,7 @@ func runTests() {
     v7.run.thinkingTokenBudget = "16384"
     v7.run.verifyRowsAll = true
     ConfigStore.migrate(&v7)
-    check("v7 config migrates through to schema 10", v7.run.schemaVersion == 10, "\(v7.run.schemaVersion ?? -1)")
+    check("v7 config migrates through to schema 11", v7.run.schemaVersion == 11, "\(v7.run.schemaVersion ?? -1)")
     check("v8 seeds a profile with the current model's live knobs",
           v7.modelProfiles[A]?.pleMemory == "2G"
             && v7.modelProfiles[A]?.expertMemory == "16G"
@@ -83,7 +83,7 @@ func runTests() {
     v8.run.allowedHosts = ["host.docker.internal"]
     v8.run.apiKey = "s3cret"
     ConfigStore.migrate(&v8)
-    check("v8 config migrates through to schema 10", v8.run.schemaVersion == 10, "\(v8.run.schemaVersion ?? -1)")
+    check("v8 config migrates through to schema 11", v8.run.schemaVersion == 11, "\(v8.run.schemaVersion ?? -1)")
     check("v8→v9 preserves already-set additive fields", v8.run.allowedHosts == ["host.docker.internal"]
           && v8.run.apiKey == "s3cret", v8.run.allowedHosts.joined(separator: ","))
 
@@ -95,7 +95,7 @@ func runTests() {
     v9.run.reasoningEffortOverride = "high"
     v9.run.samplingDefaults = ["temperature=0.7"]
     ConfigStore.migrate(&v9)
-    check("v9 config migrates to schema 10", v9.run.schemaVersion == 10, "\(v9.run.schemaVersion ?? -1)")
+    check("v9 config migrates to schema 11", v9.run.schemaVersion == 11, "\(v9.run.schemaVersion ?? -1)")
     check("v9→v10 preserves already-set additive fields and defaults the rest",
           v9.run.reasoningEffortOverride == "high" && v9.run.samplingDefaults == ["temperature=0.7"]
             && v9.run.weights == "original" && v9.run.stateFormat == "fp32"
@@ -191,7 +191,7 @@ func runTests() {
           "\(reread.modelProfiles[B]?.sampling.temperature ?? -1)")
     check("typed temp 0.55 survives a save", reread.sampling.temperature == 0.55,
           "\(reread.sampling.temperature)")
-    check("schemaVersion stays 10", reread.run.schemaVersion == 10)
+    check("schemaVersion stays 11", reread.run.schemaVersion == 11)
     // startOnLaunch is absent from this v2 fixture — the tolerant decoder must default it
     // false, not throw the whole config back to factory (the Codable missing-key trap).
     check("startOnLaunch defaults false when the key is absent", reread.startOnLaunch == false)
@@ -656,7 +656,7 @@ func runTests() {
             check("all-auto schema 5 migrates to Auto on", migrated.run.auto == true)
             check("all-auto migration leaves KV at auto",
                   migrated.run.kvFormat == "auto", migrated.run.kvFormat)
-            check("all-auto migration lands on schema 10", migrated.run.schemaVersion == 10)
+            check("all-auto migration lands on schema 11", migrated.run.schemaVersion == 11)
         } else {
             check("all-auto schema 5 migrates to Auto on", false, "fixture write failed")
         }
@@ -2138,7 +2138,7 @@ func checkX1Wave2() {
         check("M10 keyless config decodes with schemaVersion nil",
               cfg.run.schemaVersion == nil, "\(cfg.run.schemaVersion ?? -1)")
         ConfigStore.migrate(&cfg)
-        check("M10 keyless config migrates 1→10", cfg.run.schemaVersion == 10,
+        check("M10 keyless config migrates 1→11", cfg.run.schemaVersion == 11,
               "\(cfg.run.schemaVersion ?? -1)")
         check("M10 v2 ran: the int8 KV pick no longer survives", cfg.run.kvFormat != "int8",
               cfg.run.kvFormat)
@@ -2161,33 +2161,33 @@ func checkX1Wave2() {
     ]]),
        var cfg5 = try? JSONDecoder().decode(AppConfig.self, from: d5) {
         ConfigStore.migrate(&cfg5)
-        check("M10 schema 5 migrates to Auto on and schema 10",
+        check("M10 schema 5 migrates to Auto on and schema 11",
               cfg5.run.auto == true && cfg5.run.kvFormat == "auto"
-                && cfg5.run.schemaVersion == 10,
+                && cfg5.run.schemaVersion == 11,
               "auto=\(cfg5.run.auto) kv=\(cfg5.run.kvFormat) v=\(cfg5.run.schemaVersion ?? -1)")
     } else {
         check("M10 schema 5 fixture decodes", false, "encode/decode threw")
     }
     // Key present at 10 → untouched.
-    if let d10 = try? JSONSerialization.data(withJSONObject: ["run": [
-        "schemaVersion": 10, "modelID": "someone/Model:x",
+    if let d11 = try? JSONSerialization.data(withJSONObject: ["run": [
+        "schemaVersion": 11, "modelID": "someone/Model:x",
         "maxContext": "64K", "kvFormat": "bf16", "maxCacheDisk": "10G",
     ]]),
-       var cfg10 = try? JSONDecoder().decode(AppConfig.self, from: d10) {
-        ConfigStore.migrate(&cfg10)
-        check("M10 schema 10 config migrates untouched",
-              cfg10.run.schemaVersion == 10 && cfg10.run.kvFormat == "bf16"
-                && cfg10.run.maxCacheDisk == "10G" && cfg10.run.auto == true
-                && cfg10.modelProfiles.isEmpty,
-              "v=\(cfg10.run.schemaVersion ?? -1) kv=\(cfg10.run.kvFormat)")
+       var cfg11 = try? JSONDecoder().decode(AppConfig.self, from: d11) {
+        ConfigStore.migrate(&cfg11)
+        check("M10 schema 11 config migrates untouched",
+              cfg11.run.schemaVersion == 11 && cfg11.run.kvFormat == "bf16"
+                && cfg11.run.maxCacheDisk == "10G" && cfg11.run.auto == true
+                && cfg11.modelProfiles.isEmpty,
+              "v=\(cfg11.run.schemaVersion ?? -1) kv=\(cfg11.run.kvFormat)")
     } else {
-        check("M10 schema 10 fixture decodes", false, "encode/decode threw")
+        check("M10 schema 11 fixture decodes", false, "encode/decode threw")
     }
-    // A freshly constructed config (nil) migrates 1→10, so the first save writes 10.
+    // A freshly constructed config (nil) migrates 1→11, so the first save writes 11.
     var fresh = AppConfig()
     check("M10 a fresh config starts keyless", fresh.run.schemaVersion == nil)
     ConfigStore.migrate(&fresh)
-    check("M10 a fresh config migrates 1→10", fresh.run.schemaVersion == 10,
+    check("M10 a fresh config migrates 1→11", fresh.run.schemaVersion == 11,
           "\(fresh.run.schemaVersion ?? -1)")
 
     // L11: a save failure sets lastSaveError; a good save clears it.
@@ -2225,4 +2225,36 @@ func checkX1Wave2() {
           pin("1.6.1", "https://example.com/../splash-1.6.1.tar.gz") == nil)
     check("L4 url with a leading dot is refused",
           pin("1.6.1", "./splash-1.6.1.tar.gz") == nil)
+
+    // Taskbar widget config: defaults, round-trip, tolerant decode, stat parsing.
+    check("taskbar defaults: off, small bar set",
+          AppConfig().taskbarEnabled == false
+            && AppConfig().taskbarStats == Set(TaskbarStat.defaultBar.map { $0.rawValue }),
+          "enabled=\(AppConfig().taskbarEnabled) stats=\(AppConfig().taskbarStats.count)")
+    var tc = AppConfig()
+    tc.taskbarEnabled = true
+    tc.taskbarStacked = true
+    tc.taskbarStats = ["power", "cpu", "nonsense"]
+    let tcData = try? JSONEncoder().encode(tc)
+    let tcRoundTrip = try? JSONDecoder().decode(AppConfig.self, from: tcData ?? Data())
+    check("taskbar round-trips enabled + stacked + stats",
+          tcRoundTrip?.taskbarEnabled == true
+            && tcRoundTrip?.taskbarStacked == true
+            && tcRoundTrip?.taskbarStats == ["power", "cpu", "nonsense"],
+          "\(tcRoundTrip?.taskbarEnabled ?? false) \(tcRoundTrip?.taskbarStacked ?? false) \(tcRoundTrip?.taskbarStats ?? [])")
+    if let noTaskbar = try? JSONSerialization.data(withJSONObject: ["run": ["schemaVersion": 11]]),
+       let legacy = try? JSONDecoder().decode(AppConfig.self, from: noTaskbar) {
+        check("taskbar tolerant decode: absent keys fall back to defaults",
+              legacy.taskbarEnabled == false
+                && legacy.taskbarStacked == false
+                && legacy.taskbarStats == Set(TaskbarStat.defaultBar.map { $0.rawValue }),
+              "enabled=\(legacy.taskbarEnabled)")
+    } else {
+        check("taskbar tolerant-decode fixture encodes", false, "encode/decode threw")
+    }
+    check("taskbar stat parsing drops unknown ids",
+          TaskbarStat.parse(["power", "cpu", "nonsense"]) == [.power, .cpu],
+          "\(TaskbarStat.parse(["power", "cpu", "nonsense"]))")
+    check("taskbar default bar set is status + power",
+          Set(TaskbarStat.defaultBar.map { $0.rawValue }) == ["status", "power"])
 }

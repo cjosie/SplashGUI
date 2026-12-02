@@ -28,6 +28,11 @@ final class AppModel: ObservableObject {
                     hardware.stop()
                 }
             }
+            if config.taskbarEnabled != oldValue.taskbarEnabled {
+                taskbar.applyEnabled()
+            } else if config.taskbarStats != oldValue.taskbarStats || config.taskbarStacked != oldValue.taskbarStacked {
+                taskbar.tick()
+            }
         }
     }
     // The last config-write failure, surfaced so a persistent disk-full/permissions error is
@@ -267,6 +272,10 @@ final class AppModel: ObservableObject {
     // Hardware stats child-process module (opt-in; see Macmon.swift). Owned here so its life
     // spans tab switches; the Status tab observes it.
     let hardware = HardwareSampler()
+    // Menu bar readout (display-only; never launches macmon). Owned here so it survives
+    // tab switches; inert in the headless harness (NSApp == nil). Lazy because the stored
+    // reference needs self, which a stored-property initializer may not capture.
+    private(set) lazy var taskbar = TaskbarController(model: self)
     @Published var launchedRunConfig: RunConfig?
     var hasPendingChanges: Bool {
         guard let launched = launchedRunConfig else { return false }
@@ -327,6 +336,7 @@ final class AppModel: ObservableObject {
             // the same reason — the 0.5 s saveTask may never fire before exit.
             MainActor.assumeIsolated {
                 self?.hardware.stop()
+                self?.taskbar.destroy()
                 self?.configSaveTask?.cancel()
                 self?.saveConfigNow()
             }
@@ -354,6 +364,8 @@ final class AppModel: ObservableObject {
         // A saved "enabled" means the user already consented; start() resolves only and can
         // never download — if macmon vanished since, the card falls back to its prompt.
         if config.hardwareStatsEnabled { hardware.start() }
+        // The widget is display-only, so a saved "enabled" just re-shows it — no consent gate.
+        if config.taskbarEnabled { taskbar.applyEnabled() }
 
         engineVersion = engine.installedVersion
         engine.step = EngineInstaller.isInstalled ? .ready : .idle

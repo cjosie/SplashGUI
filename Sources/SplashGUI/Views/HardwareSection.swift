@@ -210,7 +210,7 @@ struct HardwareSection: View {
 
 // The shared Card face (design.md: controlBackgroundColor fill, separator stroke, radius 8),
 // for the prompt/failure cards that outgrow what `Card` can hold.
-private extension View {
+extension View {
     func cardFace() -> some View {
         self.frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor))
