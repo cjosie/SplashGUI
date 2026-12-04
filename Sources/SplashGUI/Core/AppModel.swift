@@ -30,7 +30,7 @@ final class AppModel: ObservableObject {
             }
             if config.taskbarEnabled != oldValue.taskbarEnabled {
                 taskbar.applyEnabled()
-            } else if config.taskbarStats != oldValue.taskbarStats || config.taskbarStacked != oldValue.taskbarStacked {
+            } else if config.taskbarStats != oldValue.taskbarStats {
                 taskbar.tick()
             }
         }

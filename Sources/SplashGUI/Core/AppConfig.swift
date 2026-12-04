@@ -587,13 +587,12 @@ struct AppConfig: Codable, Equatable {
     // AppModel state and HardwareSampler but can never launch or install macmon (the hardware
     // section stays gated on the Status tab's consent path). `taskbarStats` is the Set of stat
     // ids shown in the compact menu-bar TITLE; every stat NOT in it lives in the drop-down, so
-    // no stat is ever hidden entirely. Absent = the small default bar set (the master flag is
-    // the off switch).
+    // no stat is ever hidden entirely. The two lights (serve + memory pressure) are always shown
+    // and are not part of this set. Stats are toggled in groups (TaskbarStat.barGroups) — a pair
+    // is stored as both ids present or both absent. Absent = the small default bar set (the master
+    // flag is the off switch).
     var taskbarEnabled: Bool = false
     var taskbarStats: Set<String> = Set(TaskbarStat.defaultBar.map { $0.rawValue })
-    // Stack related stats (prefill/decode, CPU/GPU, temp/fans) into a two-row title so the bar
-    // stays narrow. The numbers get small, so it is opt-in.
-    var taskbarStacked: Bool = false
 
     init() {}
 
@@ -608,7 +607,7 @@ struct AppConfig: Codable, Equatable {
         case loggingEnabled, loggingLanClients, loggingRetentionDays
         case performanceLoggingEnabled, performanceLogInterval
         case hardwareStatsEnabled
-        case taskbarEnabled, taskbarStats, taskbarStacked
+        case taskbarEnabled, taskbarStats
     }
 
     init(from decoder: Decoder) throws {
@@ -636,7 +635,6 @@ struct AppConfig: Codable, Equatable {
         taskbarEnabled = try c.decodeIfPresent(Bool.self, forKey: .taskbarEnabled) ?? false
         taskbarStats = try c.decodeIfPresent(Set<String>.self, forKey: .taskbarStats)
             ?? Set(TaskbarStat.defaultBar.map { $0.rawValue })
-        taskbarStacked = try c.decodeIfPresent(Bool.self, forKey: .taskbarStacked) ?? false
     }
 
     func enginePinOverride() -> EnginePin? {

@@ -2233,28 +2233,57 @@ func checkX1Wave2() {
           "enabled=\(AppConfig().taskbarEnabled) stats=\(AppConfig().taskbarStats.count)")
     var tc = AppConfig()
     tc.taskbarEnabled = true
-    tc.taskbarStacked = true
     tc.taskbarStats = ["power", "cpu", "nonsense"]
     let tcData = try? JSONEncoder().encode(tc)
     let tcRoundTrip = try? JSONDecoder().decode(AppConfig.self, from: tcData ?? Data())
-    check("taskbar round-trips enabled + stacked + stats",
+    check("taskbar round-trips enabled + stats",
           tcRoundTrip?.taskbarEnabled == true
-            && tcRoundTrip?.taskbarStacked == true
             && tcRoundTrip?.taskbarStats == ["power", "cpu", "nonsense"],
-          "\(tcRoundTrip?.taskbarEnabled ?? false) \(tcRoundTrip?.taskbarStacked ?? false) \(tcRoundTrip?.taskbarStats ?? [])")
+          "\(tcRoundTrip?.taskbarEnabled ?? false) \(tcRoundTrip?.taskbarStats ?? [])")
     if let noTaskbar = try? JSONSerialization.data(withJSONObject: ["run": ["schemaVersion": 11]]),
        let legacy = try? JSONDecoder().decode(AppConfig.self, from: noTaskbar) {
         check("taskbar tolerant decode: absent keys fall back to defaults",
               legacy.taskbarEnabled == false
-                && legacy.taskbarStacked == false
                 && legacy.taskbarStats == Set(TaskbarStat.defaultBar.map { $0.rawValue }),
               "enabled=\(legacy.taskbarEnabled)")
     } else {
         check("taskbar tolerant-decode fixture encodes", false, "encode/decode threw")
     }
+    // A config written by the pre-group build still carries the dropped `taskbarStacked` key; the
+    // decoder must ignore it, not throw and drop the whole config to factory defaults.
+    if let oldStacked = try? JSONSerialization.data(withJSONObject: [
+            "run": ["schemaVersion": 11], "taskbarEnabled": true,
+            "taskbarStacked": true, "taskbarStats": ["power", "temp"]]),
+       let migrated = try? JSONDecoder().decode(AppConfig.self, from: oldStacked) {
+        check("taskbar ignores the removed taskbarStacked key without losing the config",
+              migrated.taskbarEnabled == true && migrated.taskbarStats == ["power", "temp"],
+              "enabled=\(migrated.taskbarEnabled) stats=\(migrated.taskbarStats)")
+    } else {
+        check("taskbar legacy-stacked fixture decodes", false, "encode/decode threw")
+    }
     check("taskbar stat parsing drops unknown ids",
           TaskbarStat.parse(["power", "cpu", "nonsense"]) == [.power, .cpu],
           "\(TaskbarStat.parse(["power", "cpu", "nonsense"]))")
-    check("taskbar default bar set is status + power",
-          Set(TaskbarStat.defaultBar.map { $0.rawValue }) == ["status", "power"])
+    check("taskbar default bar set is the power/temp pair",
+          Set(TaskbarStat.defaultBar.map { $0.rawValue }) == ["power", "temp"])
+    check("taskbar memory stat is hardware, bar prefix M, opt-in (not in default bar)",
+          TaskbarStat.memory.isHardware
+            && TaskbarStat.memory.barLabel == "M "
+            && TaskbarStat.parse(["memory"]) == [.memory]
+            && !TaskbarStat.defaultBar.contains(.memory))
+    // Groups are the menu's toggle units: every stat except the always-on serve light appears in
+    // exactly one group, context/memory leads (leftmost, beside the lights), and the known pairs
+    // are paired.
+    let groupStats = TaskbarStat.barGroups.flatMap { $0.stats }
+    let toggledStats = Set(TaskbarStat.allCases).subtracting([.status])
+    check("taskbar groups cover every toggleable stat exactly once, lights excluded",
+          Set(groupStats) == toggledStats && groupStats.count == toggledStats.count,
+          "groups=\(groupStats.count) toggleable=\(toggledStats.count)")
+    check("taskbar groups pair context/memory, prefill/decode, cpu/gpu, power/temp",
+          TaskbarStat.barGroups.first == .pair(.context, .memory)
+            && TaskbarStat.barGroups.contains(.pair(.prefill, .decode))
+            && TaskbarStat.barGroups.contains(.pair(.cpu, .gpu))
+            && TaskbarStat.barGroups.contains(.pair(.power, .temp))
+            && TaskbarStat.barGroups.contains(.single(.fans)),
+          "first=\(TaskbarStat.barGroups.first.map { $0.title } ?? "nil")")
 }

@@ -24,6 +24,7 @@ enum TaskbarStat: String, CaseIterable {
     case gpu           // GPU scaled ratio
     case temp          // hottest sensor
     case fans          // first fan rpm (or battery)
+    case memory        // RAM in use (GiB); also drives the pressure light under the serve light
 
     var label: String {
         switch self {
@@ -39,19 +40,21 @@ enum TaskbarStat: String, CaseIterable {
         case .gpu: return "GPU"
         case .temp: return "Temp"
         case .fans: return "Fans"
+        case .memory: return "Memory"
         }
     }
 
     var isHardware: Bool {
         switch self {
-        case .power, .cpu, .gpu, .temp, .fans: return true
+        case .power, .cpu, .gpu, .temp, .fans, .memory: return true
         default: return false
         }
     }
 
     // Short prefix used only in the compact menu-bar title (the dropdown uses the full `label`).
-    // Stats with a natural unit suffix (context K, power W, temp °, ttft ms, cache/cpu/gpu %) carry
-    // no prefix; unit-less ones get a letter + space. `status` renders as a colored dot, no prefix.
+    // Stats whose value already carries an unambiguous unit suffix (context K, power W, ttft ms,
+    // cache-hit %) carry no prefix; the rest get a single letter + space. cpu/gpu/temp use C/G/T so
+    // the hardware trio reads as a matched set. `status` renders as a colored dot, no prefix.
     var barLabel: String {
         switch self {
         case .status: return ""
@@ -62,22 +65,56 @@ enum TaskbarStat: String, CaseIterable {
         case .scheduler: return "S "
         case .cacheHit: return ""
         case .power: return ""
-        case .cpu: return "CPU "
-        case .gpu: return "GPU "
-        case .temp: return ""
+        case .cpu: return "C "
+        case .gpu: return "G "
+        case .temp: return "T "
         case .fans: return "F "
+        case .memory: return "M "
         }
     }
 
-    // The stats that start out in the menu-bar title. A deliberately small set — the bar can
-    // only hold a few before macOS hides it for being too wide; everything else lives in the
-    // drop-down. The user tunes this via the widget's "Show in the bar" checkboxes.
-    static var defaultBar: Set<TaskbarStat> { [.status, .power] }
+    // A "Show in the bar" unit: either a stacked pair (first stat on top, second below) or a
+    // single stat. This is the toggle granularity the menu offers — one checkbox per group, not per
+    // stat — so the menu stays short as the stat count grows. Toggling a pair adds or removes both
+    // of its stats together.
+    enum Group: Equatable {
+        case pair(TaskbarStat, TaskbarStat)
+        case single(TaskbarStat)
 
-    // Pairs that collapse into one two-row cell when the bar is in stacked mode — the first on
-    // top, the second below. Chosen because they read as natural pairs and their fixed-width
-    // tokens are the same length, so the two rows stay column-aligned.
-    static let stackPairs: [(TaskbarStat, TaskbarStat)] = [(.prefill, .decode), (.cpu, .gpu), (.temp, .fans)]
+        var stats: [TaskbarStat] {
+            switch self {
+            case let .pair(a, b): return [a, b]
+            case let .single(a): return [a]
+            }
+        }
+        // Menu label for the group's checkbox.
+        var title: String {
+            switch self {
+            case let .pair(a, b): return "\(a.label) / \(b.label)"
+            case let .single(a): return a.label
+            }
+        }
+    }
+
+    // The bar's groups in left-to-right order (the two lights are always furthest left, so this
+    // list starts immediately to their right). context/memory leads because it pairs the model's
+    // working set with the machine's RAM and sits beside the memory-pressure light. Pairs still
+    // without a natural partner (fans for now) stay single until one is chosen.
+    static let barGroups: [Group] = [
+        .pair(.context, .memory),
+        .pair(.prefill, .decode),
+        .pair(.cpu, .gpu),
+        .pair(.power, .temp),
+        .single(.scheduler),
+        .single(.ttft),
+        .single(.cacheHit),
+        .single(.fans),
+    ]
+
+    // The stats that start out in the menu-bar title. A deliberately small set — the bar can only
+    // hold a few before macOS hides it for being too wide; everything else lives in the drop-down.
+    // The two lights (serve + memory pressure) are always shown and are not part of this set.
+    static var defaultBar: Set<TaskbarStat> { [.power, .temp] }
 
     // Ids in a stored set, filtered to known stats — a config written by a future build with
     // an unknown id must not crash the widget or resurrect a deleted stat.
