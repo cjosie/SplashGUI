@@ -780,7 +780,7 @@ struct CatalogModel: Identifiable, Equatable {
     }
 
     // The catalog IS Splash's own suggested list (install/suggested-models.tsv as shipped by
-    // engine 1.7.4): same order (best first), same facts. The note line carries the tsv's
+    // engine 1.7.6): same order (best first), same facts. The note line carries the tsv's
     // MEMORY / SIZE / ABOUT columns verbatim in meaning — SIZE is the vendor's download figure
     // including the vision projector and DFlash2 draft (the auto-profile's weight basis), and
     // MEMORY feeds fitsThisMac directly, so note and the too-large warning agree by
@@ -790,6 +790,16 @@ struct CatalogModel: Identifiable, Equatable {
     // everything else is unpinned, and the free-form Custom slot (see README "Confirmed
     // models") covers the rest.
     static let catalog: [CatalogModel] = [
+        CatalogModel(id: "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", label: "Qwen4-35B-A3B Q4_K_M",
+                     note: "for 24 GB Macs · 37 GB download · Newest, 1M-token context",
+                     approxBytes: 37_000_000_000, memoryGB: 24,
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
+                     supportsRecurrentState: true, family: "Qwen4-35B-A3B"),
+        CatalogModel(id: "mlx-community/Qwen4-35B-A3B-4bit", label: "Qwen4-35B-A3B MLX 4-bit",
+                     note: "for 24 GB Macs · 33 GB download · Newest, 1M-token context",
+                     approxBytes: 33_000_000_000, memoryGB: 24,
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
+                     supportsRecurrentState: true, family: "Qwen4-35B-A3B"),
         CatalogModel(id: "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M", label: "Qwen3.6-35B-A3B Q4_K_M",
                      note: "for 36 GB Macs · 24 GB download · Fast all-rounder",
                      approxBytes: 24_000_000_000, memoryGB: 36, supportsExpertMemory: true,
@@ -859,6 +869,10 @@ struct CatalogModel: Identifiable, Equatable {
                      note: "for 128 GB Macs · 71 GB download · Largest model",
                      approxBytes: 71_000_000_000, memoryGB: 128, supportsExpertMemory: true,
                      supportsRecurrentState: true, family: "Qwen3.5-122B-A10B"),
+        CatalogModel(id: "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0", label: "Bonsai 2.5 27B (PQ2_0)",
+                     note: "for 24 GB Macs · 12 GB download · Agentic, smallest download",
+                     approxBytes: 12_000_000_000, memoryGB: 24,
+                     supportsRecurrentState: true),
         CatalogModel(id: "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0", label: "Bonsai 2 27B (PQ2_0)",
                      note: "for 24 GB Macs · 12 GB download · Smallest download",
                      approxBytes: 12_000_000_000, memoryGB: 24, revision: "b072e1d3b35a0a630cece372c2127528e0994386",
