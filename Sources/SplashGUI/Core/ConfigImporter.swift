@@ -120,6 +120,7 @@ struct StockImport {
                 }
             case "--max-cache-disk-writes": out.run.maxCacheDiskWrites = value; changes.append("daily write limit → \(value)")
             case "--cache-dir": out.run.cacheDir = value; changes.append("cache folder → \(value)")
+            case "--cache-history-spacing": out.run.cacheHistorySpacing = value; changes.append("cache history spacing → \(value)")
             // Schema-10 flags: stock's Server screen offers all of these, so a stock value that
             // landed here must import rather than sit in the "Not imported" list. The five
             // model-shape ones land on the live run fields and ride the imported model's

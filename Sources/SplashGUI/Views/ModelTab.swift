@@ -307,16 +307,11 @@ struct ModelTab: View {
     }
 
     // One line about a local entry's files: "local · <path> · <size>", or what is wrong.
+    // The (path, mmproj)-keyed cache with a TTL lives in Core (LocalStatusCache) so AppModel
+    // can clear it when a download finishes and the harness can test expiry; the sheet's own
+    // @State statusKey caching (refreshStatus) sits on top of this.
     static func localStatus(_ local: SavedModel) -> (ok: Bool, text: String) {
-        guard FileManager.default.fileExists(atPath: local.path) else {
-            return (false, "local file not found: \(local.path)")
-        }
-        guard MachineInfo.localLooksLikeModel(path: local.path) else {
-            return (false, "not a GGUF file or model directory: \(local.path)")
-        }
-        var text = "local · \(local.path) · \(MachineInfo.gb(MachineInfo.localWeightsSize(path: local.path)))"
-        if !local.mmproj.isEmpty { text += " · + projector" }
-        return (true, text)
+        LocalStatusCache.status(local)
     }
 
     // The KV picker follows the same rule: Auto's pick while Auto is on, the typed value below.

@@ -285,6 +285,18 @@ func runTests() {
     wr.persistentCache = false
     check("cache dir withheld without persistence",
           !SplashServer.buildArguments(for: wr).contains("--cache-dir"))
+    // The 40th option (engine 1.7.6): the spacing the SSD cache writes a conversation's earlier
+    // turns at. Gated by the tier like the write limit — the engine refuses a non-default
+    // spacing with the tier off (serve_options.py:1091).
+    var chs = RunConfig()
+    chs.maxCacheDisk = "10G"
+    chs.cacheHistorySpacing = "16K"
+    check("cache history spacing reaches the engine when the cache is on",
+          flagValue(SplashServer.buildArguments(for: chs), "--cache-history-spacing") == "16K",
+          SplashServer.buildArguments(for: chs).joined(separator: " "))
+    chs.maxCacheDisk = "0"
+    check("cache history spacing withheld when the cache is off",
+          !SplashServer.buildArguments(for: chs).contains("--cache-history-spacing"))
     var key = RunConfig()
     key.apiKey = "s3cret"
     check("api key never appears in argv (secret → env)",
@@ -295,7 +307,8 @@ func runTests() {
     let netDefaults = SplashServer.buildArguments(for: RunConfig())
     check("new network/cache flags stay off the command line by default",
           !netDefaults.contains("--allowed-origin") && !netDefaults.contains("--max-cache-disk-writes")
-            && !netDefaults.contains("--cache-dir"), netDefaults.joined(separator: " "))
+            && !netDefaults.contains("--cache-dir") && !netDefaults.contains("--cache-history-spacing"),
+          netDefaults.joined(separator: " "))
     // A config written before these fields existed decodes them defaulted — not the whole config
     // to factory (the Codable missing-key trap).
     let preSettings = #"{"run":{"port":8123,"modelID":"someone/Model:x"}}"#
@@ -304,7 +317,8 @@ func runTests() {
         check("new engine-wide fields absent decode defaulted without losing the config",
               pscfg.run.allowedHosts.isEmpty && pscfg.run.allowedOrigins.isEmpty
                 && pscfg.run.apiKey.isEmpty && pscfg.run.maxCacheDiskWrites.isEmpty
-                && pscfg.run.cacheDir.isEmpty && pscfg.run.port == 8123
+                && pscfg.run.cacheDir.isEmpty && pscfg.run.cacheHistorySpacing.isEmpty
+                && pscfg.run.port == 8123
                 && pscfg.run.modelID == "someone/Model:x")
     } else {
         check("new engine-wide fields absent decode defaulted without losing the config", false, "decoder threw")
@@ -315,13 +329,14 @@ func runTests() {
     sround.run.apiKey = "abc123"
     sround.run.maxCacheDiskWrites = "200G"
     sround.run.cacheDir = "/tmp/c"
+    sround.run.cacheHistorySpacing = "16K"
     if let sd = try? JSONEncoder().encode(sround),
        let sback = try? JSONDecoder().decode(AppConfig.self, from: sd) {
         check("new engine-wide fields round-trip through a save",
               sback.run.allowedHosts == ["host.docker.internal", "mymac.local"]
                 && sback.run.allowedOrigins == ["tauri://localhost"]
                 && sback.run.apiKey == "abc123" && sback.run.maxCacheDiskWrites == "200G"
-                && sback.run.cacheDir == "/tmp/c")
+                && sback.run.cacheDir == "/tmp/c" && sback.run.cacheHistorySpacing == "16K")
     } else {
         check("new engine-wide fields round-trip through a save", false, "encode/decode threw")
     }
@@ -1355,8 +1370,123 @@ func runTests() {
 
     checkClientBadPort()
     checkStartStopRace()
+    checkCacheRefreshAndQuarantine()
 
     exit(failures == 0 ? 0 : 1)
+}
+
+// The cache-refresh and quarantine paths the sweep fixes introduced: each fix did what its
+// finding asked, but the paths next to it (the sheet sharing a cache, an install mid-session,
+// a failed move-aside) are what these pin down.
+func checkCacheRefreshAndQuarantine() {
+    // The download-fallback parser: the engine prints "Fetching N file(s), X GB, from ..."
+    // with a space before the unit (hub.py:665) — the parser must skip it, or the fallback
+    // is silently dead.
+    check("fetch total reads the unit past the space",
+          AppModel.fetchTotalBytes(from: "Fetching 2 file(s), 32.18 GB, from repo@abc123; cached files are reused.") == 32.18e9
+            && AppModel.fetchTotalBytes(from: "Fetching 1 file(s), 0.93 GB, from x@y;") == 0.93e9,
+          "\(AppModel.fetchTotalBytes(from: "Fetching 2 file(s), 32.18 GB, from r@e;") ?? -1)")
+    check("fetch total skips non-GB units and non-matching lines",
+          AppModel.fetchTotalBytes(from: "Fetching 1 file(s), 930 MB, from x@y;") == nil
+            && AppModel.fetchTotalBytes(from: "no match here, 5 GB") == nil)
+
+    // knobsCache: an install changes installedFamily without changing the engine version, so
+    // the download-completion hook clears the whole cache (invalidateKnobsCache).
+    CatalogModel.knobsCache = nil
+    _ = CatalogModel.memoryKnobs(forID: "unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS")
+    let hadEntries = (CatalogModel.knobsCache?.values.count ?? 0) > 0
+    CatalogModel.invalidateKnobsCache()
+    check("knobs cache holds an entry and clears on invalidate",
+          hadEntries && CatalogModel.knobsCache == nil)
+
+    // LocalStatusCache TTL: a file that appears after a cached "not found" is picked up once
+    // the entry expires — the stale-row bug the never-invalidated cache had.
+    let tmp = FileManager.default.temporaryDirectory
+        .appendingPathComponent("splashgui-lsc-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    let gguf = tmp.appendingPathComponent("m.gguf")
+    let sm = SavedModel(id: "o/r", label: "r", path: gguf.path, mmproj: "")
+    let oldTTL = LocalStatusCache.ttl
+    LocalStatusCache.ttl = 0.05
+    let s1 = LocalStatusCache.status(sm)
+    try? (Data("GGUF".utf8) + Data(repeating: 0, count: 16)).write(to: gguf)
+    let s2 = LocalStatusCache.status(sm)          // within TTL: still the cached miss
+    Thread.sleep(forTimeInterval: 0.12)
+    let s3 = LocalStatusCache.status(sm)          // expired: re-walked, file found
+    LocalStatusCache.ttl = oldTTL
+    LocalStatusCache.invalidate()
+    check("local status cache expires: a file that appears is picked up",
+          !s1.ok && s2 == s1 && s3.ok, "s1 \(s1.text) s3 \(s3.text)")
+    try? FileManager.default.removeItem(at: tmp)
+
+    // Corrupt-config quarantine: a successful move-aside is reported as such; a failed one is
+    // reported honestly and blocks saving, so the debounced save cannot overwrite the only
+    // copy of the file — the exact bug the quarantine exists to prevent.
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("splashgui-quarantine-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let cfgPath = dir.appendingPathComponent("config.json")
+    try? "{not json".write(to: cfgPath, atomically: true, encoding: .utf8)
+    let okStore = ConfigStore(dir: dir)
+    _ = okStore.load()
+    let quarantined = (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?
+        .contains { $0.hasPrefix("config.json.corrupt-") } ?? false
+    check("corrupt config is moved aside and reported",
+          okStore.lastLoadError?.contains("moved aside") == true
+            && !FileManager.default.fileExists(atPath: cfgPath.path) && quarantined
+            && !okStore.saveBlocked,
+          okStore.lastLoadError ?? "nil")
+    try? FileManager.default.removeItem(at: dir)
+
+    let dir2 = FileManager.default.temporaryDirectory
+        .appendingPathComponent("splashgui-quarantine2-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: dir2, withIntermediateDirectories: true)
+    let cfgPath2 = dir2.appendingPathComponent("config.json")
+    try? "{not json".write(to: cfgPath2, atomically: true, encoding: .utf8)
+    // Read-only dir: the move-aside fails.
+    try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir2.path)
+    let blocked = ConfigStore(dir: dir2)
+    _ = blocked.load()
+    blocked.save(AppConfig())
+    let intact = (try? String(contentsOf: cfgPath2, encoding: .utf8)) == "{not json"
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir2.path)
+    try? FileManager.default.removeItem(at: dir2)
+    check("failed move-aside is reported and blocks saving",
+          blocked.saveBlocked
+            && blocked.lastLoadError?.contains("moving it aside failed") == true
+            && blocked.lastSaveError != nil && intact,
+          "load \(blocked.lastLoadError ?? "nil") save \(blocked.lastSaveError ?? "nil")")
+
+    // The reassembler's truncation flag: an empty delta at the cap must not flag it —
+    // engines send empty content deltas between real chunks.
+    let capped = SSEReassembler(cap: 8)
+    let c1 = lgJSON(["choices": [["delta": ["content": "12345678"]]]])
+    let c2 = lgJSON(["choices": [["delta": ["content": ""]]]])
+    capped.feed(Data("data: \(c1)\ndata: \(c2)\n\n".utf8))
+    let atCap = capped.result()
+    let c3 = lgJSON(["choices": [["delta": ["content": "9"]]]])
+    capped.feed(Data("data: \(c3)\n\n".utf8))
+    let overCap = capped.result()
+    check("empty delta at the cap does not flag truncation; one past it does",
+          !atCap.truncated && atCap.text.count == 8 && overCap.truncated,
+          "text \(atCap.text.count) truncated \(overCap.truncated)")
+
+    // The log ingest: bare-\r bars surface live (the old code split on \r too), an
+    // unterminated tail waits for the exit flush, and a runaway carry is dropped rather
+    // than growing without bound.
+    let srv = SplashServer()
+    srv.ingest(Data("bar one\rbar two\r".utf8), which: 0)
+    check("ingest splits on bare \\r (tqdm-style bars)",
+          srv.logLines == ["bar one", "bar two"], "\(srv.logLines)")
+    srv.ingest(Data("unterminated tail".utf8), which: 0)
+    check("unterminated line waits in the carry", srv.logLines.count == 2)
+    srv.flushIngests()
+    check("exit flush emits the carried tail", srv.logLines.last == "unterminated tail",
+          srv.logLines.last ?? "nil")
+    srv.ingest(Data(repeating: 0x41, count: SplashServer.ingestCarryCap + 16), which: 1)
+    srv.ingest(Data("x".utf8), which: 1)   // still no line end: the old carry is dropped
+    check("runaway unterminated carry is dropped with a note",
+          srv.logLines.contains { $0.contains("dropped") }, "\(srv.logLines.suffix(2))")
 }
 
 // The stock Splash (ai.inco.splash) import: pure merge, no store or defaults involved.
@@ -1372,7 +1502,8 @@ func checkStockImport() {
         "--ple-memory": "2G", "--expert-memory": "off", "--sparse-kv-memory": "1200M",
         "--no-webui": "true", "--request-timeout": "5m", "--bogus-from-neverland": "x",
         "--allowed-host": "MyServer, docker-host", "--allowed-origin": "tauri://localhost",
-        "--max-cache-disk-writes": "200G", "--cache-dir": "/tmp/splash-cache", "--api-key": "sekrit",
+        "--max-cache-disk-writes": "200G", "--cache-dir": "/tmp/splash-cache",
+        "--cache-history-spacing": "16K", "--api-key": "sekrit",
         "--weights": "auto", "--state-format": "bf16", "--cached-states": "exact",
         "--activations": "bf16", "--thinking-end-text": "answer now</think>",
         "--sampling-default": "temperature=0.7, top_k=40", "--reasoning-effort": "minimal",
@@ -1410,7 +1541,8 @@ func checkStockImport() {
     check("the Settings-pane network/cache flags import",
           c.run.allowedHosts == ["MyServer", "docker-host"]
             && c.run.allowedOrigins == ["tauri://localhost"]
-            && c.run.maxCacheDiskWrites == "200G" && c.run.cacheDir == "/tmp/splash-cache",
+            && c.run.maxCacheDiskWrites == "200G" && c.run.cacheDir == "/tmp/splash-cache"
+            && c.run.cacheHistorySpacing == "16K",
           "\(c.run.allowedHosts) \(c.run.allowedOrigins)")
     check("an api-key option is skipped without echoing the secret",
           r.skipped.contains { $0.contains("--api-key") } && !r.skipped.joined().contains("sekrit")
@@ -1436,7 +1568,8 @@ func checkStockImport() {
     check("nothing among the surfaced flags lands in Not imported",
           !r.skipped.contains { $0.hasPrefix("--request-timeout") || $0.hasPrefix("--weights")
               || $0.hasPrefix("--state-format") || $0.hasPrefix("--sampling-default")
-              || $0.hasPrefix("--max-concurrent-requests") || $0.hasPrefix("--activations") })
+              || $0.hasPrefix("--max-concurrent-requests") || $0.hasPrefix("--activations")
+              || $0.hasPrefix("--cache-history-spacing") })
     check("the imported model got a profile snapshot",
           c.modelProfiles[stock.model]?.maxContext == "131072"
             && c.modelProfiles[stock.model]?.sampling.reasoningEffort == "high"
@@ -1953,11 +2086,11 @@ func checkProxyCaps() {
     }
 
     // M2/M3: a request declaring a content-length just over the 8 MiB bodyCap, trickled in
-    // small writes, must stop buffering at the cap and mark the record malformed — while the
+    // small writes, must stop buffering at the cap and keep the prefix marked truncated — while the
     // client is still proxied (the engine answers once it has the full declared body).
     guard let pub = SessionProxy.pickInternalPort(publicPort: 43000 + Int.random(in: 0..<1000)),
           let internalPort = SessionProxy.pickInternalPort(publicPort: pub) else {
-        check("proxy overflow: body over the cap is malformed, still proxied, no crash", false, "no free test ports")
+        check("proxy overflow: body over the cap is kept truncated, still proxied, no crash", false, "no free test ports")
         return
     }
     let engine = try? FakeEngine(port: internalPort)
@@ -1968,7 +2101,7 @@ func checkProxyCaps() {
     guard let proxy = try? SessionProxy(publicPort: pub, internalPort: internalPort,
                                         lanBind: false, policy: .init(logLocal: true, logLAN: false), log: log)
     else {
-        check("proxy overflow: body over the cap is malformed, still proxied, no crash", false, "proxy init failed")
+        check("proxy overflow: body over the cap is kept truncated, still proxied, no crash", false, "proxy init failed")
         return
     }
     proxy.start()
@@ -1992,11 +2125,18 @@ func checkProxyCaps() {
         got200 = String(decoding: resp.prefix(12), as: UTF8.self).hasPrefix("HTTP/1.1 200")
         close(fd)
     }
-    let rec = lgWaitUntil(6) { SessionLog.tail(dir: tmp, limit: 10).first?.error == "malformed" }
+    let rec = lgWaitUntil(6) { SessionLog.tail(dir: tmp, limit: 10).first?.error?.contains("truncated") == true }
         ? SessionLog.tail(dir: tmp, limit: 1).first : nil
-    check("proxy overflow: body over the cap is malformed, still proxied, no crash",
-          got200 && rec?.error == "malformed" && rec?.parsed == false && rec?.requestJSON == nil,
-          "resp200 \(got200) err \(rec?.error ?? "nil") parsed \(rec?.parsed.map(String.init) ?? "nil")")
+    // M9: the capped prefix is kept (1 MiB, under SessionLog.tail's 2 MiB read window) and
+    // labelled oversized (not "malformed"), with the truncated marker in the error string AND
+    // as a first-class field: requestTruncated survives the JSONL round-trip so an export can
+    // tell "prefix of the body" from "the whole body" without parsing the message.
+    check("proxy overflow: body over the cap is kept truncated, still proxied, no crash",
+          got200 && rec?.error?.contains("truncated") == true
+            && rec?.requestJSON?.count == 1 * 1024 * 1024
+            && rec?.parsed == nil
+            && rec?.requestTruncated == true,
+          "resp200 \(got200) err \(rec?.error ?? "nil") json \(rec?.requestJSON?.count ?? -1) trunc \(rec?.requestTruncated.map(String.init) ?? "nil")")
     proxy.stop()
     engine?.stop()
     try? FileManager.default.removeItem(at: tmp)

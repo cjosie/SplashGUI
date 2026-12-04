@@ -34,6 +34,9 @@ final class AppModel: ObservableObject {
     // visible instead of silently losing edits (ConfigStore.save swallows the throw into
     // lastSaveError, which we mirror here after each actual save).
     @Published private(set) var configSaveError: String?
+    // The last config-load failure, surfaced the same way: a corrupt hand-edit is moved aside and
+    // reported here instead of being silently replaced by factory defaults on the next save.
+    @Published private(set) var configLoadError: String?
     // The pending debounced save; each config write cancels and restarts it so a keystroke
     // burst coalesces into one write ~0.5 s after the last edit.
     private var configSaveTask: Task<Void, Never>?
@@ -94,6 +97,10 @@ final class AppModel: ObservableObject {
     private func updateLoadProgress() async {
         guard phase == .starting else {
             if loadProgress != nil { loadProgress = nil }
+            // Reset the stage alongside the progress: a stale stage string could otherwise
+            // linger past stop() (the renderer gates on .starting, so visibility is a nit —
+            // but the pair should reset together).
+            loadStage = ""
             loadStartedAt = nil
             return
         }
@@ -156,11 +163,16 @@ final class AppModel: ObservableObject {
     // a blob off its .incomplete name when it finishes, so counting only incomplete files drops
     // each finished shard and the bar jumps backward on multi-blob models.
     private func downloadFraction(from lines: [String], since: Date?) async -> Double? {
+        // The engine's own progress line — "Downloading <id>: 22.54 of 32.18 GB (70%)" — is
+        // authoritative and matches the log tail. Check it first: the "Fetching N file(s), X GB"
+        // total can disagree with the real download size (cached files are reused), and the only
+        // "%|" tqdm bars in the log can be stale file-count bars from startup ("Fetching 2 files:
+        // 100%") that the fallback below would misread as 100% download progress.
+        if let pct = engineDownloadPercent(from: lines) { return Double(pct) / 100.0 }
+
         var totalBytes: Double?
         for line in lines {
-            guard let r = line.range(of: "file(s), ") else { continue }
-            let digits = line[r.upperBound...].prefix(while: { $0.isNumber || $0 == "." })
-            if let gb = Double(digits) { totalBytes = gb * 1e9 }
+            if let gb = AppModel.fetchTotalBytes(from: line) { totalBytes = gb }
         }
         guard let totalBytes, totalBytes > 0 else { return nil }
 
@@ -195,6 +207,35 @@ final class AppModel: ObservableObject {
             }
         }
         return doneBytes
+    }
+
+    // The "Fetching N file(s), X GB, from ..." total (hub.py:665), in bytes, or nil when the
+    // line carries no GB total. Non-GB units are skipped (nil) rather than guessed at. Internal
+    // so the harness can pin the format: the unit token must be read after skipping the space
+    // between the number and "GB" — reading letters straight off the digits reads "" on the
+    // real line and silently disables the fallback this feeds.
+    nonisolated static func fetchTotalBytes(from line: String) -> Double? {
+        guard let r = line.range(of: "file(s), ") else { return nil }
+        let digits = line[r.upperBound...].prefix(while: { $0.isNumber || $0 == "." })
+        var rest = line[r.upperBound...][digits.endIndex...]
+        while let c = rest.first, !c.isLetter { rest = rest.dropFirst() }
+        let unit = rest.prefix(while: { $0.isLetter })
+        guard let gb = Double(digits), unit.lowercased() == "gb" else { return nil }
+        return gb * 1e9
+    }
+
+    // Last "Downloading <id>: X of Y GB (Z%)" line's Z. The engine prints one per tick while a
+    // model downloads; nothing else in the log matches this shape.
+    private func engineDownloadPercent(from lines: [String]) -> Int? {
+        for line in lines.reversed() {
+            guard line.hasPrefix("Downloading "),
+                  let open = line.lastIndex(of: "("), line.hasSuffix(")") else { continue }
+            let digits = line[line.index(after: open)...].dropLast().prefix(while: { $0.isNumber })
+            if let value = Int(String(digits)), (0...100).contains(value) {
+                return value
+            }
+        }
+        return nil
     }
 
     private func tqdmPercent(from lines: [String]) -> Int? {
@@ -309,6 +350,12 @@ final class AppModel: ObservableObject {
 
     init() {
         config = ConfigStore.shared.load()
+        configLoadError = ConfigStore.shared.lastLoadError
+        // Warm the `splash families` cache off-main at launch. ModelTab's body reads it
+        // (per-model memory knobs), and families() shells the engine synchronously with a 10 s
+        // timeout + 2 s grace — a hung engine binary would freeze the main thread ~12 s on first
+        // ModelTab render. Doing it here means the render hits a warm cache.
+        Task.detached { _ = EngineFacts.families() }
         logTimer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -331,9 +378,17 @@ final class AppModel: ObservableObject {
                 self?.saveConfigNow()
             }
             if let pid = AppModel.serverKillPID {
+                // The grace is derived from the launched --shutdown-timeout, like every other
+                // kill path — a fixed 1.2 s cut a 15 s-drain engine short on quit. The read
+                // hops through assumeIsolated: 'server' is main-actor state and this closure
+                // is Sendable — the notification arrives on the main thread, as the
+                // hardware/save block above already assumes.
+                let graceTicks = MainActor.assumeIsolated {
+                    Int((self?.server.killGraceInterval ?? 8.0) * 10)
+                }
                 kill(Int32(pid), SIGTERM)
                 var waited = 0
-                while waited < 12 {
+                while waited < graceTicks {
                     if kill(Int32(pid), 0) != 0 { break }
                     usleep(100_000)
                     waited += 1
@@ -963,10 +1018,17 @@ final class AppModel: ObservableObject {
         modelFootprintCache = nil
         // The hardware chart joins this clock while the server runs (see HardwareSampler).
         hardware.pollDriven = true
+        let gen = startGeneration
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                // A resumed iteration after stop() must not rewrite status, gauges,
+                // effectiveModel, or phase over stop()'s resets: stop() cancels this Task
+                // and bumps startGeneration, so recheck both after every await — the same
+                // guard pattern start() uses (startStillValid).
+                let stillValid = { !Task.isCancelled && gen == self.startGeneration }
                 let isReady = await self.client.ready()
+                guard stillValid() else { return }
                 if isReady {
                     self.phase = .ready
                     // A model that just finished downloading now has a real on-disk size; re-read
@@ -974,6 +1036,12 @@ final class AppModel: ObservableObject {
                     if !self.weightsRefreshedThisRun {
                         self.weightsRefreshedThisRun = true
                         self.refreshModelSizeCache(force: true)
+                        // A finished download changes what the install-state caches assumed:
+                        // the new model's family now resolves (memory knobs) and local entries'
+                        // files just landed (status line). Both caches would otherwise keep the
+                        // pre-install answer until the engine version changes or the app restarts.
+                        CatalogModel.invalidateKnobsCache()
+                        LocalStatusCache.invalidate()
                     }
                     // The HF cache walk costs ~18 ms over a few hundred blobs — too much for the
                     // main actor once a second. Off-main, on a slow cadence: that cache only
@@ -985,10 +1053,12 @@ final class AppModel: ObservableObject {
                         let bytes = await Task.detached(priority: .utility) {
                             MachineInfo.hfCacheBytes()
                         }.value
+                        guard stillValid() else { return }
                         self.hfCacheBytes = bytes
                     }
                     self.hfCacheCountdown -= 1
                     let snap = await self.client.fetchStatus()
+                    guard stillValid() else { return }
                     self.status = snap
                     // The footprint is a live gauge (it moves with load), so it gets its own
                     // ~5 s countdown rather than riding the 15-tick cache refresh; the sysctl
@@ -998,6 +1068,7 @@ final class AppModel: ObservableObject {
                         let bytes = await Task.detached(priority: .utility) {
                             MachineInfo.serverFootprint(parentPID: pid)
                         }.value
+                        guard stillValid() else { return }
                         self.modelFootprintCache = bytes
                     }
                     self.footprintCountdown -= 1
@@ -1034,6 +1105,7 @@ final class AppModel: ObservableObject {
                     } else {
                         metrics = [:]
                     }
+                    guard stillValid() else { return }
                     let draft = metrics["splash_draft_acceptance_ratio"]
                     let decodeTps = metrics["splash_decode_tokens_per_second"]
                     let prefillTps = metrics["splash_prefill_tokens_per_second"]
@@ -1094,6 +1166,7 @@ final class AppModel: ObservableObject {
                 } else if self.phase == .ready {
                     self.phase = .exited("lost /ready; engine may be recovering or stopped")
                     let snap = await self.client.fetchStatus()
+                    guard stillValid() else { return }
                     self.status = snap
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)

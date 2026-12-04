@@ -35,6 +35,8 @@ nonisolated struct SessionRecord: Codable {
     var usage: Usage?
     var status: Int?
     var parsed: Bool?                // false = unknown shape; rawResponse holds the body
+    var requestTruncated: Bool?      // true = the request body hit the recording cap; requestJSON holds only a prefix
+    var responseTruncated: Bool?     // true = text/reasoning hit the reassembler's cap; only a prefix is kept
     var rawResponse: String?
     var error: String?               // client-abort | upstream-error | malformed | nil
 }

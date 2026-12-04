@@ -253,6 +253,7 @@ struct SegmentBar: View {
                     HStack(spacing: 3) {
                         Circle().fill(s.color).frame(width: 7, height: 7)
                         Text("\(s.name) \(MachineInfo.gb(s.bytes))")
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)

@@ -141,19 +141,25 @@ nonisolated final class SSEReassembler {
     var usage: SessionRecord.Usage?
     private(set) var sawDone = false
     private(set) var sawUnknown = false
+    // Set when either stream hit the cap: the record then holds a prefix, not the whole reply.
+    private(set) var truncated = false
 
     // Generous bound on the reassembled text/reasoning so a runaway stream can't grow them
     // without limit; past it we stop appending (the record keeps the prefix it already has).
     private let cap: Int
     init(cap: Int = 8 * 1024 * 1024) { self.cap = cap }
 
+    // Empty deltas are common (engines send them between real chunks); they must not set the
+    // truncation flag once the cap is reached — nothing was dropped.
     private func appendText(_ s: String) {
-        guard text.count < cap else { return }
-        if text.count + s.count > cap { text += s.prefix(cap - text.count) } else { text += s }
+        if s.isEmpty { return }
+        guard text.count < cap else { truncated = true; return }
+        if text.count + s.count > cap { text += s.prefix(cap - text.count); truncated = true } else { text += s }
     }
     private func appendReasoning(_ s: String) {
-        guard reasoning.count < cap else { return }
-        if reasoning.count + s.count > cap { reasoning += s.prefix(cap - reasoning.count) } else { reasoning += s }
+        if s.isEmpty { return }
+        guard reasoning.count < cap else { truncated = true; return }
+        if reasoning.count + s.count > cap { reasoning += s.prefix(cap - reasoning.count); truncated = true } else { reasoning += s }
     }
 
     func feed(_ data: Data) {
@@ -233,9 +239,10 @@ nonisolated final class SSEReassembler {
     }
 
     func result() -> (text: String, reasoning: String, toolCalls: [SessionRecord.ToolCall],
-                      finish: String?, usage: SessionRecord.Usage?, sawUnknown: Bool, sawDone: Bool) {
+                      finish: String?, usage: SessionRecord.Usage?, sawUnknown: Bool, sawDone: Bool,
+                      truncated: Bool) {
         let calls = toolOrder.compactMap { toolCalls[$0] }
-        return (text, reasoning, calls, finishReason, usage, sawUnknown, sawDone)
+        return (text, reasoning, calls, finishReason, usage, sawUnknown, sawDone, truncated)
     }
 }
 
@@ -505,6 +512,9 @@ extension SessionProxy {
 
         private static let headCap = 64 * 1024
         private static let bodyCap = 8 * 1024 * 1024
+        // How much of an oversized body the record keeps. Must stay well under
+        // SessionLog.tail's 2 MiB read window so the line is readable back.
+        private static let storedBodyPrefix = 1 * 1024 * 1024
 
         init(client: NWConnection, upstream: NWConnection, loopback: Bool,
              policyProvider: @escaping () -> SessionProxy.Policy, log: SessionLog, queue: DispatchQueue,
@@ -615,8 +625,26 @@ extension SessionProxy {
             reqDone = true
             guard var rec = record else { return }
             if bodyOverflow {
-                rec.error = "malformed"; rec.parsed = false
-                record = rec; return
+                // The request was fine — only the recording buffer hit its cap. Keep the
+                // collected prefix (marked) instead of discarding it, and label it as oversized
+                // rather than "malformed", with a note like the head-overflow path gives.
+                // The stored prefix is capped at 1 MiB, not bodyCap: SessionLog.tail reads
+                // only the final 2 MiB of the day file, so a single line bigger than that
+                // window would be invisible to the Logging tab (the window would start
+                // mid-line and the whole record would be dropped as a partial).
+                // Back off to the last whole UTF-8 character: a cut inside a multi-byte
+                // sequence would make String(data:) return nil and lose the whole prefix.
+                var keep = reqBody.prefix(Self.storedBodyPrefix)
+                while !keep.isEmpty, String(data: keep, encoding: .utf8) == nil { keep = keep.dropLast() }
+                rec.requestJSON = String(data: keep, encoding: .utf8)
+                // First-class marker, not just the error string: a future export reading
+                // requestJSON (the quant corpus wants whole prompts) needs a field to say
+                // "this body is a prefix", not a stringly-typed message to remember.
+                rec.requestTruncated = true
+                rec.error = "body over \(Self.bodyCap) bytes (truncated to \(Self.storedBodyPrefix / 1024) KiB)"
+                record = rec
+                onNote("logging: request body over \(Self.bodyCap) bytes - recorded truncated, traffic unaffected")
+                return
             }
             rec.requestJSON = String(data: reqBody, encoding: .utf8)
             let s = HTTPParse.summarizeRequest(reqBody)
@@ -734,6 +762,7 @@ extension SessionProxy {
                 rec.finishReason = r.finish
                 rec.usage = r.usage
                 if r.sawUnknown { rec.parsed = false }
+                if r.truncated { rec.responseTruncated = true }
             }
             if error != nil { rec.error = error }
             log.write(rec)

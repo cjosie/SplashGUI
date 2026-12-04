@@ -70,7 +70,8 @@ struct RunConfig: Codable, Equatable {
     var thinkingEndText: String = ""
     // Engine-wide network and cache options (GLOBAL, not per-model — the opposite of the memory
     // knobs above). They describe the server, not a model, so they stay in RunConfig and never
-    // ride into a ModelProfile. Each surfaces a 1.7.4 serve flag the app did not pass before.
+    // ride into a ModelProfile. Each surfaces a serve flag the app did not pass before; the
+    // set grew with the engine (last addition: --cache-history-spacing in 1.7.6).
     // Extra HTTP Host names to accept (repeatable --allowed-host), beyond the LAN address the
     // app auto-adds when Serve on LAN is on. Fixes the Docker case: add host.docker.internal so a
     // container can reach the endpoint by that name. Empty entries are dropped at launch.
@@ -90,7 +91,13 @@ struct RunConfig: Codable, Equatable {
     // (~/Library/Caches/Splash/prefix-cache). The engine refuses it without persistence, so
     // buildArguments passes it only when persistentCache is on.
     var cacheDir: String = ""
-    // ── Schema 10: the full-exposure pass. Every remaining 1.7.4 serve option, split by the
+    // How far apart the SSD cache writes the points of a conversation's earlier turns once it
+    // goes on (serve --cache-history-spacing), e.g. 8K or 16K tokens. Blank leaves the engine
+    // default (8K). The engine refuses a non-default spacing with the tier off, so
+    // buildArguments passes it only when a cache quota is in effect.
+    var cacheHistorySpacing: String = ""
+    // ── Schema 10: the full-exposure pass. Every remaining serve option as of engine 1.7.4,
+    // split by the
     // (b)/(c) ownership rule: what describes a model rides the profile (weights, stateFormat,
     // cachedStates, activations, thinkingEndText — below with the other per-model fields); what
     // describes the server stays here.
@@ -146,7 +153,7 @@ struct RunConfig: Codable, Equatable {
         case languageOnly, decodeShare, showWebUI, lanAccess, defaultReasoningEffort
         case idleRelease, persistentCache, offline, thinkingTokenBudget, verifyRowsAll
         case servedModelName, announceServedName, pleMemory, expertMemory, sparseKvMemory
-        case allowedHosts, allowedOrigins, apiKey, maxCacheDiskWrites, cacheDir
+        case allowedHosts, allowedOrigins, apiKey, maxCacheDiskWrites, cacheDir, cacheHistorySpacing
         case samplingDefaults, reasoningEffortOverride, chatTemplateFile
         case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout
         case queueSize, maxConcurrentRequests, disableANE, recalibrateANE, allowIdleSleep
@@ -187,6 +194,8 @@ struct RunConfig: Codable, Equatable {
         maxCacheDiskWrites = try c.decodeIfPresent(String.self, forKey: .maxCacheDiskWrites)
             ?? d.maxCacheDiskWrites
         cacheDir = try c.decodeIfPresent(String.self, forKey: .cacheDir) ?? d.cacheDir
+        cacheHistorySpacing = try c.decodeIfPresent(String.self, forKey: .cacheHistorySpacing)
+            ?? d.cacheHistorySpacing
         samplingDefaults = try c.decodeIfPresent([String].self, forKey: .samplingDefaults) ?? d.samplingDefaults
         reasoningEffortOverride = try c.decodeIfPresent(String.self, forKey: .reasoningEffortOverride)
             ?? d.reasoningEffortOverride
@@ -259,7 +268,7 @@ struct RunConfig: Codable, Equatable {
 }
 
 // The app's shipped starting point: the thinking-mode sampling every model in the catalog's card
-// recommends (both cards publish 1.0 / 0.95 / 20 / min_p 0 / presence 0, and the GGUFs carry it
+// recommends (the catalog's cards publish 1.0 / 0.95 / 20 / min_p 0 / presence 0, and the GGUFs carry it
 // as general.sampling.*). These values reach Splash through the client configs the Provider
 // tab writes — the app itself sends no requests.
 struct SamplingDefaults: Codable, Equatable {
@@ -276,7 +285,7 @@ struct SamplingDefaults: Codable, Equatable {
 
     init() {}
 
-    // The model card's thinking-mode set (both cards publish the same defaults).
+    // The model card's thinking-mode set (the catalog's cards publish the same defaults).
     mutating func applyCard(_ e: CatalogModel) {
         temperature = e.cardTemperature
         topP = e.cardTopP
@@ -731,7 +740,29 @@ struct CatalogModel: Identifiable, Equatable {
     // for a model that lacks them, so a wrong knob degrades quietly until the model is installed
     // and its family is known. No engine installed: catalog rows fall back to their curated facts
     // (harness-asserted equal to the engine's), and an unknown typed ID still shows all knobs.
+    // Cached per model ID on the engine-version key (same pattern as EngineFacts.families):
+    // ModelTab's body reads memoryKnobs four times per render, and each call would otherwise
+    // re-read the model's model.json from disk. The engine-version key is not the whole story:
+    // a model's install state changes without the version changing — a download that just
+    // finished makes installedFamily resolve for it — so AppModel clears the cache at download
+    // completion (invalidateKnobsCache). The harness resets nothing (fresh process per run).
+    // Internal (not private) so the harness can assert on the entries.
+    static var knobsCache: (key: String, values: [String: (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool)])?
+
+    static func invalidateKnobsCache() { knobsCache = nil }
+
     static func memoryKnobs(forID id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool) {
+        let key = EngineInstaller.currentReleaseVersion() ?? "?"
+        var cached = knobsCache
+        if cached?.key != key { cached = (key, [:]) }
+        if let hit = cached?.values[id] { return hit }
+        let result = computeMemoryKnobs(forID: id)
+        cached?.values[id] = result
+        knobsCache = cached
+        return result
+    }
+
+    private static func computeMemoryKnobs(forID id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool) {
         let facts = EngineFacts.families()
         if let family = EngineFacts.installedFamily(forModelID: id), let knobs = facts[family] {
             return knobs
@@ -910,12 +941,17 @@ final class ConfigStore {
     // The last save's failure, if any: set when encode or write throws, cleared by a
     // successful save. AppModel surfaces it — saves used to swallow failures with try?.
     private(set) var lastSaveError: String?
+    // The last load's failure, if any: set when a config file exists but won't decode. AppModel
+    // surfaces it, so a corrupt hand-edit is visible instead of being silently replaced.
+    private(set) var lastLoadError: String?
+    // Set when a corrupt config could NOT be moved aside: saving is blocked for the session so
+    // the debounced save cannot overwrite the only copy of the file — the exact bug the
+    // quarantine exists to prevent.
+    private(set) var saveBlocked = false
 
-    private let dir: URL
     private let fileURL: URL
 
     init(dir: URL = AppPaths.dataDir) {
-        self.dir = dir
         fileURL = dir.appendingPathComponent("config.json")
     }
 
@@ -924,10 +960,34 @@ final class ConfigStore {
             return AppConfig()
         }
         guard var cfg = try? JSONDecoder().decode(AppConfig.self, from: data) else {
+            // A config that won't decode must NOT be silently replaced by factory defaults: the
+            // next debounced save would then overwrite the only copy of a hand-edited file. Move
+            // the bad file aside so the owner can recover it, and surface the failure.
+            let corruptURL = fileURL.deletingLastPathComponent()
+                .appendingPathComponent("config.json.corrupt-\(Self.corruptStamp())")
+            do {
+                try FileManager.default.moveItem(at: fileURL, to: corruptURL)
+                lastLoadError = "config.json could not be decoded; moved aside as \(corruptURL.lastPathComponent)"
+            } catch {
+                // The quarantine failed: report that honestly and block saving for the session,
+                // or the next debounced save would overwrite the only copy — the exact bug the
+                // quarantine exists to prevent.
+                lastLoadError = "config.json could not be decoded, and moving it aside failed "
+                    + "(\(error.localizedDescription)). Saving is disabled this session so the file is not overwritten."
+                saveBlocked = true
+            }
             return AppConfig()
         }
         Self.migrate(&cfg)
         return cfg
+    }
+
+    // Filename-safe stamp for quarantined configs: no colons, sortable, unique to the second.
+    private static func corruptStamp() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd-HHmmss"
+        return f.string(from: Date())
     }
 
     // Applies every pending schema migration, oldest first. Static and pure so the harness can
@@ -959,9 +1019,14 @@ final class ConfigStore {
         }
         if (cfg.run.schemaVersion ?? 1) < 6 {
             // The Auto switch: on only when every field it covers was still "auto".
-            // Otherwise off, with the existing values as the typed ones.
+            // Otherwise off, with the existing values as the typed ones. A field reading its
+            // current default counts as untouched: step 5 rewrote the shipped "0" tier to the
+            // default "10G" for every <6 config, and judging that rewrite as a typed choice
+            // would flip every migrating config to Auto OFF while a fileless fresh config
+            // (default-valued from the start) stays Auto ON.
             let allAuto = RunConfig.isAuto(cfg.run.maxContext) && RunConfig.isAuto(cfg.run.maxMemory)
-                && RunConfig.isAuto(cfg.run.kvFormat) && RunConfig.isAuto(cfg.run.maxCacheDisk)
+                && RunConfig.isAuto(cfg.run.kvFormat)
+                && (cfg.run.maxCacheDisk == RunConfig().maxCacheDisk || RunConfig.isAuto(cfg.run.maxCacheDisk))
             cfg.run.auto = allAuto
             if !allAuto && RunConfig.isAuto(cfg.run.kvFormat) {
                 // The KV picker no longer has an Auto segment — resolve what Auto would
@@ -1021,6 +1086,10 @@ final class ConfigStore {
     }
 
     func save(_ config: AppConfig) {
+        guard !saveBlocked else {
+            lastSaveError = "save blocked: the corrupt config.json could not be moved aside"
+            return
+        }
         do {
             let data = try JSONEncoder().encode(config)
             try data.write(to: fileURL, options: [.atomic])
