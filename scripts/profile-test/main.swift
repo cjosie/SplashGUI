@@ -339,6 +339,16 @@ func runTests() {
     check("schema-11 flags stay off the command line by default",
           !s11Defaults.contains("--strict-thinking") && !s11Defaults.contains("--loop-adapter"),
           s11Defaults.joined(separator: " "))
+    // A pasted value with stray spaces must not ride to the engine: its Hub-repo parser
+    // rejects them and the launch dies (observed in UAT, 2026-12-07).
+    var wsLoop = RunConfig()
+    wsLoop.loopAdapter = "  o/r:f  "
+    check("loop adapter is trimmed at the argv chokepoint",
+          flagValue(SplashServer.buildArguments(for: wsLoop), "--loop-adapter") == "o/r:f",
+          SplashServer.buildArguments(for: wsLoop).joined(separator: " "))
+    wsLoop.loopAdapter = "   "
+    check("a whitespace-only loop adapter emits no flag",
+          !SplashServer.buildArguments(for: wsLoop).contains("--loop-adapter"))
     // Absent → defaulted, present → round-tripped (the Codable trap, schema-11 edition).
     let preS11 = #"{"run":{"port":8123,"modelID":"someone/Model:x"}}"#
     if let p11d = preS11.data(using: .utf8),

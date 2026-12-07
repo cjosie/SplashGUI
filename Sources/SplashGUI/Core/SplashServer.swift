@@ -451,7 +451,10 @@ final class SplashServer {
         // Engine 1.7.8's two model-shape options. Each acts on one family fact; the launch path
         // has already cleared them for a model whose family lacks the fact.
         if config.strictThinking { args += ["--strict-thinking"] }
-        if !config.loopAdapter.isEmpty { args += ["--loop-adapter", config.loopAdapter] }
+        // Trimmed at the argv chokepoint like allowedHosts: a stray space in a pasted value
+        // breaks the engine's Hub-repo parsing and fails the whole launch.
+        let loop = config.loopAdapter.trimmingCharacters(in: .whitespaces)
+        if !loop.isEmpty { args += ["--loop-adapter", loop] }
         // --reasoning-effort (every request) and --default-reasoning-effort (requests that name
         // none) are mutually exclusive in the engine: the override wins and the default flag
         // stays home, so a serve never refuses to start over a settings combination.
