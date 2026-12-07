@@ -1952,12 +1952,46 @@ func checkLoggingStore() {
     check("session JSONL export matches the day-file line shape",
           jl.split(separator: "\n").count == 2
             && SessionLog.decodeLine(String(jl.split(separator: "\n").last!))?.model == "m")
+    // Boundary-day records (mutation-tested 2026-12-07): the day-file pre-filter keeps a whole
+    // day, so only the exact-ts filter can drop same-day records outside [from, to] — and it
+    // must not drop the boundary day itself. Anchored at local noon: every offset stays on a
+    // known calendar day no matter when the harness runs.
+    let tmp2 = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("splash-log-bounds-\(UUID().uuidString)", isDirectory: true)
+    let cal = Calendar(identifier: .gregorian)
+    var noonComps = cal.dateComponents([.year, .month, .day], from: Date())
+    noonComps.hour = 12; noonComps.minute = 0; noonComps.second = 0
+    if let noon = cal.date(from: noonComps) {
+        let log2 = SessionLog(dir: tmp2)
+        for (ts, path) in [(noon.addingTimeInterval(-3 * 3600), "/a-morning"),
+                           (noon.addingTimeInterval(3600), "/b-afternoon"),
+                           (noon.addingTimeInterval(-27 * 3600), "/c-yesterday")] {
+            var r = SessionRecord(tsStart: ts, path: path)
+            r.model = "m"
+            log2.write(r)
+        }
+        _ = lgWaitUntil(4) { SessionLog.records(dir: tmp2).count == 3 }
+        check("range excludes a same-day record before the from bound",
+              SessionLog.records(dir: tmp2, from: noon.addingTimeInterval(-3600)).map(\.path)
+                == ["/b-afternoon"],
+              "\(SessionLog.records(dir: tmp2, from: noon.addingTimeInterval(-3600)).map(\.path))")
+        check("range includes the to-boundary day's in-range records",
+              SessionLog.records(dir: tmp2, to: noon).map(\.path) == ["/c-yesterday", "/a-morning"],
+              "\(SessionLog.records(dir: tmp2, to: noon).map(\.path))")
+        check("range from-boundary day keeps its in-range records",
+              SessionLog.records(dir: tmp2, from: noon.addingTimeInterval(-27 * 3600)).map(\.path)
+                == ["/c-yesterday", "/a-morning", "/b-afternoon"],
+              "\(SessionLog.records(dir: tmp2, from: noon.addingTimeInterval(-27 * 3600)).map(\.path))")
+    } else {
+        check("session range boundary-day checks build a noon anchor", false, "calendar failed")
+    }
     let removed = SessionLog.purge(dir: tmp, retentionDays: 90, now: Date())
     let stats = SessionLog.stats(dir: tmp, now: Date())
     check("retention purges only out-of-window day files",
           removed.count == 1 && stats.fileCount == 1 && stats.sessionsToday == 1
             && stats.totalBytes > 0, "\(removed) \(stats.sessionsToday)")
     try? FileManager.default.removeItem(at: tmp)
+    try? FileManager.default.removeItem(at: tmp2)
 }
 
 func checkPerformanceLog() {
@@ -2019,7 +2053,38 @@ func checkPerformanceLog() {
     check("performance JSONL export matches the day-file line shape",
           pjl.split(separator: "\n").count == 2
             && PerformanceLog.decodeLine(String(pjl.split(separator: "\n").first!))?.decodeTps == 42.5)
+    // Boundary-day records, same contract as the session store's (see checkLoggingStore).
+    let tmp2 = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("splash-perf-bounds-\(UUID().uuidString)", isDirectory: true)
+    let cal2 = Calendar(identifier: .gregorian)
+    var noonComps2 = cal2.dateComponents([.year, .month, .day], from: Date())
+    noonComps2.hour = 12; noonComps2.minute = 0; noonComps2.second = 0
+    if let noon2 = cal2.date(from: noonComps2) {
+        let log2 = PerformanceLog(dir: tmp2)
+        for (ts, tps) in [(noon2.addingTimeInterval(-3 * 3600), 1.0),
+                          (noon2.addingTimeInterval(3600), 2.0),
+                          (noon2.addingTimeInterval(-27 * 3600), 3.0)] {
+            var s2 = PerformanceSample(ts: ts)
+            s2.model = "someone/Model:x"; s2.stage = "decode"; s2.decodeTps = tps
+            log2.write(s2)
+        }
+        _ = lgWaitUntil(4) { PerformanceLog.samples(dir: tmp2).count == 3 }
+        check("perf range excludes a same-day sample before the from bound",
+              PerformanceLog.samples(dir: tmp2, from: noon2.addingTimeInterval(-3600)).map(\.decodeTps)
+                == [2.0],
+              "\(PerformanceLog.samples(dir: tmp2, from: noon2.addingTimeInterval(-3600)).map(\.decodeTps))")
+        check("perf range includes the to-boundary day's in-range samples",
+              PerformanceLog.samples(dir: tmp2, to: noon2).map(\.decodeTps) == [3.0, 1.0],
+              "\(PerformanceLog.samples(dir: tmp2, to: noon2).map(\.decodeTps))")
+        check("perf range from-boundary day keeps its in-range samples",
+              PerformanceLog.samples(dir: tmp2, from: noon2.addingTimeInterval(-27 * 3600)).map(\.decodeTps)
+                == [3.0, 1.0, 2.0],
+              "\(PerformanceLog.samples(dir: tmp2, from: noon2.addingTimeInterval(-27 * 3600)).map(\.decodeTps))")
+    } else {
+        check("perf range boundary-day checks build a noon anchor", false, "calendar failed")
+    }
     try? FileManager.default.removeItem(at: tmp)
+    try? FileManager.default.removeItem(at: tmp2)
 }
 
 func checkLoggingPlanning() {
