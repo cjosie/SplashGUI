@@ -9,9 +9,16 @@ let B = "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0"
 let C = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
 
 var failures = 0
+var skips = 0
 func check(_ label: String, _ cond: Bool, _ detail: String = "") {
     print((cond ? "PASS  " : "FAIL  ") + label + (detail.isEmpty ? "" : "  — " + detail))
     if !cond { failures += 1 }
+}
+// A precondition that does not hold on this machine is a SKIP, never a PASS: counting it
+// green hides untested paths behind a passing score (false-positive audit, 2026-12-07).
+func skip(_ label: String, _ reason: String) {
+    print("SKIP  " + label + "  — " + reason)
+    skips += 1
 }
 
 @MainActor
@@ -1149,8 +1156,8 @@ func runTests() {
     check("an empty staging area yields no payload dir",
           EngineInstaller.findExtractedRoot(in: stageFixture, preferring: hashed) == nil)
 
-    // N: the catalog must track the installed engine's suggested list. Skips with a PASS when
-    // no engine is installed on the test machine.
+    // N: the catalog must track the installed engine's suggested list. Skips when no engine
+    // is installed on the test machine.
     let tsv = EngineInstaller.currentLink.appendingPathComponent("install/suggested-models.tsv")
     if let tsvText = try? String(contentsOf: tsv, encoding: .utf8) {
         let ids = tsvText.split(separator: "\n").compactMap { line -> String? in
@@ -1208,7 +1215,7 @@ func runTests() {
         check("catalog memory-knob facts match the engine's families report",
               knobDrift.isEmpty, knobDrift.joined(separator: "; "))
     } else {
-        check("catalog matches the installed engine's suggested list", true, "no engine installed, skipped")
+        skip("catalog matches the installed engine's suggested list", "no engine installed")
     }
 
     // Auto sizing constants are 27B-arch-only: other archs return nil so the engine sizes itself.
@@ -1238,22 +1245,28 @@ func runTests() {
 
     // Phase 2 (typed / re-quant path): an installed model resolves its knobs from the family its
     // assembly recorded in model.json, mapped through the engine facts — this is how a differently-
-    // named re-quant is classified. Skips with a PASS when the model is not on disk (a test machine
+    // named re-quant is classified. Skips when the model is not on disk (a test machine
     // may not have it cached).
     func installedKnobs(_ id: String) -> (family: String?, expert: Bool?) {
         guard EngineFacts.installedFamily(forModelID: id) != nil else { return (nil, nil) }
         return (EngineFacts.installedFamily(forModelID: id), CatalogModel.memoryKnobs(forID: id).expert)
     }
     let denseInstalled = installedKnobs(A)
-    check("installed dense model: family from model.json, no expert knob",
-          denseInstalled.family == nil ? true
-            : (denseInstalled.family == "Qwen3.8-27B" && denseInstalled.expert == false),
-          denseInstalled.family ?? "not installed, skipped")
+    if denseInstalled.family == nil {
+        skip("installed dense model: family from model.json, no expert knob", "model not on disk")
+    } else {
+        check("installed dense model: family from model.json, no expert knob",
+              denseInstalled.family == "Qwen3.8-27B" && denseInstalled.expert == false,
+              "\(denseInstalled.family ?? "?")")
+    }
     let moeInstalled = installedKnobs("mlx-community/Qwen3.6-35B-A3B-4bit")
-    check("installed MoE model: family from model.json, expert knob on",
-          moeInstalled.family == nil ? true
-            : (moeInstalled.family == "Qwen3.6-35B-A3B" && moeInstalled.expert == true),
-          moeInstalled.family ?? "not installed, skipped")
+    if moeInstalled.family == nil {
+        skip("installed MoE model: family from model.json, expert knob on", "model not on disk")
+    } else {
+        check("installed MoE model: family from model.json, expert knob on",
+              moeInstalled.family == "Qwen3.6-35B-A3B" && moeInstalled.expert == true,
+              "\(moeInstalled.family ?? "?")")
+    }
 
     // O: local models + the saved custom list.
     // The Codable trap on the list, the engine's argv rules for --model-dir/--mmproj/
@@ -1470,6 +1483,7 @@ func runTests() {
     checkStartStopRace()
     checkCacheRefreshAndQuarantine()
 
+    print("\(failures) failure(s), \(skips) skipped")
     exit(failures == 0 ? 0 : 1)
 }
 
@@ -2132,11 +2146,11 @@ func checkLoggingPlanning() {
                   picked != occupied - 1 && picked != occupied && picked != nil
                     && (picked ?? 0) > occupied - 1, "\(picked ?? -1)")
         } else {
-            check("internal port pick skips occupied ports", true, "bind raced, skipped")
+            skip("internal port pick skips occupied ports", "bind raced")
         }
         close(fd)
     } else {
-        check("internal port pick skips occupied ports", true, "port raced, skipped")
+        skip("internal port pick skips occupied ports", "port raced")
     }
 }
 
@@ -2439,13 +2453,13 @@ func checkStartStopRace() {
     }
     let m2 = AppModel()
     guard m2.canStart else {
-        check("start/stop race: a cancelled start cannot reach launch", true,
-              "adopted a live engine on the fixture port, skipped")
+        skip("start/stop race: a cancelled start cannot reach launch",
+             "adopted a live engine on the fixture port")
         return
     }
     let silent = try? NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: UInt16(p))!)
     guard let silent else {
-        check("start/stop race: a cancelled start cannot reach launch", true, "bind raced, skipped")
+        skip("start/stop race: a cancelled start cannot reach launch", "bind raced")
         return
     }
     let silentQueue = DispatchQueue(label: "splashgui.silent")
