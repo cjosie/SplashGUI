@@ -21,7 +21,7 @@ SplashGUI is MIT-licensed and ships **no engine code**, it is a SwiftUI front-en
 ```
 Sources/SplashGUI/
 ├── Core/
-│   ├── AppConfig.swift        # Codable config (schema 10), model catalog, AppPaths, ConfigStore
+│   ├── AppConfig.swift        # Codable config (schema 11), model catalog, AppPaths, ConfigStore
 │   ├── AppModel.swift         # live state: enginePlan, server lifecycle, 1s status poll + performance sampler, bindings
 │   ├── ClientConfigs.swift    # client config text generators (never edits a tool's config in place)
 │   ├── ConfigImporter.swift   # one-shot stock-Splash settings import (UserDefaults read, pure merge)
@@ -52,6 +52,7 @@ scripts/
 ├── bundle-app.sh              # dev bundle; --release = Developer ID + notarized DMG
 ├── release.sh                 # tag + push + gh release create (maintainers)
 └── profile-test/              # headless regression harness (see Tests)
+known-issues.md                # shared issue log; FIXED [patch version] [date] callouts, never delete a bullet
 ```
 
 Runtime state lives in `~/Library/Application Support/SplashGUI` (config.json, engine installs, `logs/sessions`, `logs/performance`). The app and the `/Applications` copy share that directory and the server port, don't run both at once.
