@@ -339,7 +339,10 @@ final class SessionProxy: @unchecked Sendable {
 
     let publicPort: Int
     private let internalPort: Int
-    private let listener: NWListener
+    private var listener: NWListener
+    // Kept for the sleep/wake rebuild: a failed NWListener cannot be restarted, only
+    // replaced, and the replacement must carry the same bind (requiredLocalEndpoint).
+    private let listenerParams: NWParameters
     private let queue = DispatchQueue(label: "splashgui.sessionproxy")
     private static let queueKey = DispatchSpecificKey<Bool>()
     private var flows: [ObjectIdentifier: Flow] = [:]
@@ -377,12 +380,12 @@ final class SessionProxy: @unchecked Sendable {
         params.requiredLocalEndpoint = NWEndpoint.hostPort(
             host: lanBind ? "0.0.0.0" : "127.0.0.1", port: port)
         params.allowLocalEndpointReuse = true
+        listenerParams = params
         listener = try NWListener(using: params)
     }
 
     func start() {
-        listener.newConnectionHandler = { [weak self] conn in self?.accept(conn) }
-        listener.start(queue: queue)
+        attachListener()
     }
 
     func stop() {
@@ -403,6 +406,59 @@ final class SessionProxy: @unchecked Sendable {
         stopped = true
         for f in flows.values { f.teardown() }
         flows.removeAll()
+    }
+
+    // Sleep/wake recovery. macOS can fail the listener across a sleep cycle (the interface
+    // goes away mid-suspend); with no handler here nothing ever noticed, and the public port
+    // stayed dead until an app restart while the engine behind it kept serving (known issue).
+    // The handler runs on the proxy queue (start(queue:) is the delegate queue), so these
+    // mutations need no hop. A failed listener is replaced, not resumed.
+    private var rebuildAttempts = 0
+
+    private func attachListener() {
+        listener.stateUpdateHandler = { [weak self] st in self?.listenerState(st) }
+        listener.newConnectionHandler = { [weak self] conn in self?.accept(conn) }
+        listener.start(queue: queue)
+    }
+
+    private func listenerState(_ st: NWListener.State) {
+        switch st {
+        case .ready:
+            rebuildAttempts = 0
+        case .failed(let err) where !stopped:
+            onNote?("- session logging: proxy listener failed (\(err.localizedDescription)); rebuilding :\(publicPort)")
+            scheduleRebuild()
+        default:
+            break   // .cancelled is our own stop(); .setup/.waiting are transient
+        }
+    }
+
+    // Backoff ladder indexed by attempt (1-based); nil past the last rung = give up with
+    // a note instead of spinning forever. Pure so the harness can pin it.
+    nonisolated static func rebuildDelay(attempt: Int) -> Double? {
+        let ladder: [Double] = [1, 2, 5, 10, 30]
+        guard ladder.indices.contains(attempt - 1) else { return nil }
+        return ladder[attempt - 1]
+    }
+
+    private func scheduleRebuild() {
+        rebuildAttempts += 1
+        guard let delay = Self.rebuildDelay(attempt: rebuildAttempts) else {
+            onNote?("- session logging: proxy listener keeps failing; restart the app to restore :\(publicPort)")
+            return
+        }
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !self.stopped else { return }
+            do {
+                let fresh = try NWListener(using: self.listenerParams)
+                self.listener = fresh
+                self.attachListener()
+                self.onNote?("- session logging: proxy listener rebuilt on :\(self.publicPort)")
+            } catch {
+                self.onNote?("- session logging: proxy listener rebuild failed (\(error.localizedDescription))")
+                self.scheduleRebuild()
+            }
+        }
     }
 
     // Live policy change from the Logging tab; applies to requests that arrive after it.

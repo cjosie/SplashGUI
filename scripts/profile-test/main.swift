@@ -132,6 +132,14 @@ func runTests() {
     check("Bonsai card topK 20", m.config.sampling.topK == 20, "\(m.config.sampling.topK)")
     check("card leaves reasoning effort at model default",
           m.config.sampling.reasoningEffort == nil && m.config.run.defaultReasoningEffort == nil)
+    // Session tok/s peaks are stored scalars: they must survive the 8-minute history ring
+    // evicting their samples (known-issues.md regression — the peak used to be a max over the
+    // ring, so it decayed ~8 min after the burst that set it).
+    m.prefillTpsSessionMax = 512.5
+    m.decodeTpsSessionMax = 42.0
+    check("session tok/s peaks read the stored scalars, not the ring",
+          m.prefillMaxSession == 512.5 && m.decodeMaxSession == 42.0 && m.history.isEmpty,
+          "\(m.prefillMaxSession ?? -1)")
     check("untuned model: maxContext back to auto", m.config.run.maxContext == "auto", m.config.run.maxContext)
     check("untuned model: languageOnly off", m.config.run.languageOnly == false)
 
@@ -1928,6 +1936,22 @@ func checkLoggingStore() {
     check("both day files land and tail reads the newest",
           lgWaitUntil(4) { (try? FileManager.default.contentsOfDirectory(atPath: tmp.path).count) == 2 }
             && SessionLog.tail(dir: tmp, limit: 5).first?.path == "/v1/chat/completions")
+    // Export range: the day-file name pre-filters, the exact ts filter decides. "old" sits
+    // 100 days back, "rec" is now.
+    let recent = SessionLog.records(dir: tmp, from: Date().addingTimeInterval(-3600))
+    let upToYesterday = SessionLog.records(dir: tmp, to: Date().addingTimeInterval(-86_400))
+    check("session export range filters by exact timestamp",
+          recent.count == 1 && recent.first?.path == "/v1/chat/completions"
+            && upToYesterday.count == 1 && upToYesterday.first?.path == "/v1/old"
+            && SessionLog.records(dir: tmp).count == 2)
+    let md = SessionLog.markdown(SessionLog.records(dir: tmp))
+    check("markdown transcript renders turns readably",
+          md.contains("## ") && md.contains("### Reply") && md.contains("hi")
+            && md.contains("/v1/chat/completions") && md.contains("### Prompt"))
+    let jl = SessionLog.jsonl(SessionLog.records(dir: tmp))
+    check("session JSONL export matches the day-file line shape",
+          jl.split(separator: "\n").count == 2
+            && SessionLog.decodeLine(String(jl.split(separator: "\n").last!))?.model == "m")
     let removed = SessionLog.purge(dir: tmp, retentionDays: 90, now: Date())
     let stats = SessionLog.stats(dir: tmp, now: Date())
     check("retention purges only out-of-window day files",
@@ -1948,10 +1972,14 @@ func checkPerformanceLog() {
     s.kvPagesActive = 12; s.kvBlockTokens = 256; s.hardBudgetBytes = 40_000_000_000
     s.contextTokens = 65_536; s.physicalRAM = 64_000_000_000
     s.metalMaxWorkingSet = 48_000_000_000
+    s.hwPowerW = 31.5; s.hwCpuUtil = 0.4; s.hwGpuUtil = 0.92
+    s.hwCpuTempC = 54.0; s.hwGpuTempC = 61.5; s.hwGpuFreqMhz = 1398
     let line = PerformanceLog.encodeLine(s)
     check("performance sample round-trips through JSONL",
           line != nil && PerformanceLog.decodeLine(line!)?.decodeTps == 42.5
-            && PerformanceLog.decodeLine(line!)?.stage == "decode")
+            && PerformanceLog.decodeLine(line!)?.stage == "decode"
+            && PerformanceLog.decodeLine(line!)?.hwPowerW == 31.5
+            && PerformanceLog.decodeLine(line!)?.hwGpuFreqMhz == 1398)
     check("performance sampling follows the tick interval",
           PerformanceLog.shouldSample(tick: 1, interval: 1)
             && !PerformanceLog.shouldSample(tick: 4, interval: 5)
@@ -1966,12 +1994,31 @@ func checkPerformanceLog() {
     check("performance day file lands and stats count it",
           lgWaitUntil(4) { PerformanceLog.stats(dir: tmp).samplesToday == 2 }
             && PerformanceLog.stats(dir: tmp).fileCount == 1)
-    let csv = PerformanceLog.csv(dir: tmp)
+    let csv = PerformanceLog.csv(PerformanceLog.samples(dir: tmp))
     let rows = csv.split(separator: "\n")
     check("performance CSV has a stable header and one row per sample",
           rows.count == 3 && rows[0].hasPrefix("timestamp,model,engine,stage")
+            && rows[0].hasSuffix("hw_gpu_freq_mhz")
             && rows[1].contains("42.5") && rows[1].contains("decode")
+            && rows[1].contains("31.5")
             && rows[2].contains("someone/Model:x"))
+    // Export range + JSONL shape: a third sample well in the past lands in its own day file
+    // (a day back at least, so it cannot share today's) and drops out of a recent window but
+    // not of the unbounded read.
+    var older = PerformanceSample(ts: Date().addingTimeInterval(-5 * 86_400))
+    older.model = "someone/Model:x"; older.stage = "decode"; older.decodeTps = 1.0
+    log.write(older)
+    check("performance day files land for both windows",
+          lgWaitUntil(4) { PerformanceLog.stats(dir: tmp).fileCount == 2 })
+    let recentSamples = PerformanceLog.samples(dir: tmp, from: Date().addingTimeInterval(-600))
+    check("performance export range filters by exact timestamp",
+          recentSamples.count == 2 && recentSamples.allSatisfy { $0.decodeTps != 1.0 }
+            && PerformanceLog.samples(dir: tmp).count == 3
+            && PerformanceLog.samples(dir: tmp, to: Date().addingTimeInterval(-1800)).count == 1)
+    let pjl = PerformanceLog.jsonl(recentSamples)
+    check("performance JSONL export matches the day-file line shape",
+          pjl.split(separator: "\n").count == 2
+            && PerformanceLog.decodeLine(String(pjl.split(separator: "\n").first!))?.decodeTps == 42.5)
     try? FileManager.default.removeItem(at: tmp)
 }
 
@@ -1992,6 +2039,13 @@ func checkLoggingPlanning() {
             && SessionProxy.isLoopbackEndpoint(.hostPort(host: "::1", port: 1))
             && SessionProxy.isLoopbackEndpoint(.hostPort(host: "localhost", port: 1))
             && !SessionProxy.isLoopbackEndpoint(.hostPort(host: "10.0.0.5", port: 1)))
+    // Sleep/wake recovery: the failed listener is replaced on a backoff ladder, then the app
+    // gives up with a note instead of spinning (the public port used to stay dead until restart).
+    check("proxy listener rebuild ladder backs off then gives up",
+          SessionProxy.rebuildDelay(attempt: 1) == 1 && SessionProxy.rebuildDelay(attempt: 2) == 2
+            && SessionProxy.rebuildDelay(attempt: 3) == 5 && SessionProxy.rebuildDelay(attempt: 4) == 10
+            && SessionProxy.rebuildDelay(attempt: 5) == 30
+            && SessionProxy.rebuildDelay(attempt: 6) == nil && SessionProxy.rebuildDelay(attempt: 0) == nil)
 
     let occupied = (41000 + Int.random(in: 0..<9000))
     if SessionProxy.isPortFree(occupied) {

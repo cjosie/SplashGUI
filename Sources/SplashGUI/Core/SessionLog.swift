@@ -138,6 +138,70 @@ final class SessionLog: @unchecked Sendable {
 
     struct Stats { var sessionsToday = 0; var totalBytes = 0; var fileCount = 0 }
 
+    // Every retained record in [from, to] (nil bound = unbounded), oldest first.
+    static func records(dir: URL, from: Date? = nil, to: Date? = nil) -> [SessionRecord] {
+        let lines = JSONLStore(dir: dir).lines(from: from, to: to)
+        var out = lines.compactMap { decodeLine($0) }
+        out.sort { $0.tsStart < $1.tsStart }
+        return out.filter { r in
+            if let f = from, r.tsStart < f { return false }
+            if let t = to, r.tsStart > t { return false }
+            return true
+        }
+    }
+
+    // Records as JSONL — the same line shape the day files use.
+    static func jsonl(_ records: [SessionRecord]) -> String {
+        records.compactMap { encodeLine($0) }.joined()
+    }
+
+    // Records as a human-readable Markdown transcript: one section per turn with the prompt,
+    // reasoning and reply in fenced blocks. Plain text underneath, so it reads anywhere and
+    // diffs cleanly; the JSONL export keeps machine fidelity.
+    static func markdown(_ records: [SessionRecord]) -> String {
+        let iso = ISO8601DateFormatter()
+        let hm: DateFormatter = {
+            let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f
+        }()
+        var out = "# Splash session log\n"
+        out += "\n\(records.count) request(s), exported \(iso.string(from: Date())).\n"
+        for r in records {
+            out += "\n## \(hm.string(from: r.tsStart)) · \(r.model ?? "?") · \(r.path)\n"
+            var facts: [String] = []
+            if let d = r.durationMs { facts.append("\(d) ms") }
+            if let u = r.usage {
+                facts.append("tokens \(u.input ?? 0)→\(u.output ?? 0)"
+                             + (u.reasoning.map { " (\($0) reasoning)" } ?? "")
+                             + (u.cached.map { ", \($0) cached" } ?? ""))
+            }
+            if let f = r.finishReason { facts.append("finish \(f)") }
+            if let s = r.status { facts.append("HTTP \(s)") }
+            if let e = r.error { facts.append("**error: \(e)**") }
+            if r.requestTruncated == true { facts.append("request truncated at the recording cap") }
+            if r.responseTruncated == true { facts.append("response truncated at the reassembler's cap") }
+            if !facts.isEmpty { out += "\n" + facts.joined(separator: " · ") + "\n" }
+            if let req = r.requestJSON, !req.isEmpty {
+                out += "\n### Prompt\n\n```json\n" + req + "\n```\n"
+            }
+            if let reason = r.responseReasoning, !reason.isEmpty {
+                out += "\n### Reasoning\n\n" + reason + "\n"
+            }
+            if let text = r.responseText, !text.isEmpty {
+                out += "\n### Reply\n\n" + text + "\n"
+            }
+            if let calls = r.toolCalls, !calls.isEmpty {
+                out += "\n### Tool calls\n\n"
+                for c in calls {
+                    out += "- \(c.name ?? "?")" + (c.argumentsJSON.map { "(\($0))" } ?? "") + "\n"
+                }
+            }
+            if r.parsed == false, let raw = r.rawResponse, !raw.isEmpty {
+                out += "\n### Raw response (unparsed shape)\n\n```\n" + raw + "\n```\n"
+            }
+        }
+        return out
+    }
+
     static func stats(dir: URL, now: Date = Date()) -> Stats {
         let (today, totalBytes, fileCount) = JSONLStore(dir: dir).stats(now: now)
         var s = Stats()

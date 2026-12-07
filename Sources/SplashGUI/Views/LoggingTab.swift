@@ -10,6 +10,11 @@ struct LoggingTab: View {
     @State private var stats = SessionLog.Stats()
     @State private var perfStats = PerformanceLog.Stats()
     @State private var tail: [SessionRecord] = []
+    // Export range: off = everything retained (the old behavior); on = [from, to], minute
+    // granularity so a single session or an afternoon chunk is isolatable.
+    @State private var limitRange = false
+    @State private var rangeFrom = Date().addingTimeInterval(-86_400)
+    @State private var rangeTo = Date()
 
     var body: some View {
         SettingsPage {
@@ -80,7 +85,6 @@ struct LoggingTab: View {
                 HStack(spacing: 16) {
                     Text("\(String(perfStats.samplesToday)) samples today · \(MachineInfo.bytesText(perfStats.totalBytes)) in \(String(perfStats.fileCount)) file(s)")
                     Button("Open folder") { NSWorkspace.shared.open(model.performanceLog.dir) }
-                    Button("Export CSV…") { exportPerformanceCSV() }
                     Button("Refresh") { load() }
                 }
                 .font(.callout)
@@ -89,7 +93,33 @@ struct LoggingTab: View {
                         .font(.callout)
                         .foregroundStyle(.orange)
                 }
-                Text("One JSON object per sample at \(model.performanceLog.dir.path), written while the server is prefilling or generating (idle periods are gaps). Retention follows the Storage setting above. Export CSV writes every retained sample, oldest first.")
+                Text("One JSON object per sample at \(model.performanceLog.dir.path), written while the server is prefilling or generating (idle periods are gaps). Retention follows the Storage setting above. While the hardware module runs, each sample also carries macmon's power, utilization, temperatures and GPU clock.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            SettingsSection("Export") {
+                HStack(spacing: 10) {
+                    Toggle("Limit to range", isOn: $limitRange)
+                        .toggleStyle(.checkbox)
+                        .fixedSize()
+                    DatePicker("From", selection: $rangeFrom)
+                        .labelsHidden()
+                        .disabled(!limitRange)
+                    Text("–")
+                    DatePicker("To", selection: $rangeTo)
+                        .labelsHidden()
+                        .disabled(!limitRange)
+                }
+                .font(.callout)
+                HStack(spacing: 16) {
+                    Button("Sessions: JSON…") { exportLog("sessions", "jsonl") }
+                    Button("Sessions: Markdown…") { exportLog("sessions", "md") }
+                    Button("Performance: CSV…") { exportLog("performance", "csv") }
+                    Button("Performance: JSON…") { exportLog("performance", "jsonl") }
+                }
+                Text(limitRange
+                     ? "Exports cover \(Self.stamp(rangeFrom)) – \(Self.stamp(rangeTo))."
+                     : "Exports cover every retained day (the retention setting above is the only cap). JSON exports use the same line shape as the log files, so jq and python read them unchanged; the Markdown transcript renders the turns for reading and sharing.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -136,15 +166,41 @@ struct LoggingTab: View {
         }
     }
 
-    private func exportPerformanceCSV() {
+    private func exportLog(_ which: String, _ format: String) {
+        let from = limitRange ? rangeFrom : nil
+        let to = limitRange ? rangeTo : nil
+        let ext = format == "md" ? "md" : format
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "splash-performance-\(Self.dayStamp()).csv"
-        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "splash-\(which)-\(Self.dayStamp()).\(ext)"
+        panel.allowedContentTypes = format == "csv" ? [.commaSeparatedText]
+            : format == "md" ? [.plainText] : [.json, .plainText]
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            let csv = PerformanceLog.csv(dir: model.performanceLog.dir)
-            try? csv.write(to: url, atomically: true, encoding: .utf8)
+            // Directories captured on main (the panel callback) so the detached read touches
+            // no @MainActor state; reading day files can be megabytes.
+            let sessDir = model.sessionLog.dir
+            let perfDir = model.performanceLog.dir
+            Task.detached(priority: .utility) {
+                let text: String
+                switch (which, format) {
+                case ("sessions", "jsonl"):
+                    text = SessionLog.jsonl(SessionLog.records(dir: sessDir, from: from, to: to))
+                case ("sessions", "md"):
+                    text = SessionLog.markdown(SessionLog.records(dir: sessDir, from: from, to: to))
+                case ("performance", "csv"):
+                    text = PerformanceLog.csv(PerformanceLog.samples(dir: perfDir, from: from, to: to))
+                default:
+                    text = PerformanceLog.jsonl(PerformanceLog.samples(dir: perfDir, from: from, to: to))
+                }
+                try? text.write(to: url, atomically: true, encoding: .utf8)
+            }
         }
+    }
+
+    private static func stamp(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f.string(from: d)
     }
 
     private static func dayStamp() -> String {

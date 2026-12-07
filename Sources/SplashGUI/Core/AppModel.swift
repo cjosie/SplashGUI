@@ -277,21 +277,22 @@ final class AppModel: ObservableObject {
         return nil
     }
 
-    private func maxTps(_ keyPath: KeyPath<StatusSample, Double?>, within seconds: Double? = nil) -> Double? {
-        let source: [StatusSample]
-        if let seconds {
-            let cutoff = Date().addingTimeInterval(-seconds)
-            source = history.filter { $0.time >= cutoff }
-        } else {
-            source = history
-        }
-        return source.compactMap { $0[keyPath: keyPath] }.max()
+    private func maxTps(_ keyPath: KeyPath<StatusSample, Double?>, within seconds: Double) -> Double? {
+        let cutoff = Date().addingTimeInterval(-seconds)
+        return history.filter { $0.time >= cutoff }.compactMap { $0[keyPath: keyPath] }.max()
     }
+
+    // Session peaks for the tok/s cards: stored scalars updated per poll, NOT maxima over
+    // `history` — history is an 8-minute ring (480 × 1 s ticks), so computing "session" maxima
+    // from it made the displayed peak silently decay as samples evicted (known-issues.md).
+    // Reset at each start(); they live until the next engine run or app quit.
+    @Published var prefillTpsSessionMax: Double?
+    @Published var decodeTpsSessionMax: Double?
 
     var prefillMax5m: Double? { maxTps(\.prefillTps, within: 300) }
     var decodeMax5m: Double? { maxTps(\.decodeTps, within: 300) }
-    var prefillMaxSession: Double? { maxTps(\.prefillTps) }
-    var decodeMaxSession: Double? { maxTps(\.decodeTps) }
+    var prefillMaxSession: Double? { prefillTpsSessionMax }
+    var decodeMaxSession: Double? { decodeTpsSessionMax }
 
     var reasoningEffortBinding: Binding<String?> {
         Binding(
@@ -820,6 +821,9 @@ final class AppModel: ObservableObject {
         lastError = nil
         guard canStart else { return }
         weightsRefreshedThisRun = false
+        // A new engine run is a new session for the tok/s peaks (known-issues.md).
+        prefillTpsSessionMax = nil
+        decodeTpsSessionMax = nil
         if config.run.modelID.isEmpty {
             startBlocked("No model ID set. Pick one from the Model popup, or Custom… and type owner/repo[:variant].")
             return
@@ -1115,6 +1119,11 @@ final class AppModel: ObservableObject {
                     let decodeTps = metrics["splash_decode_tokens_per_second"]
                     let prefillTps = metrics["splash_prefill_tokens_per_second"]
                     self.draftAcceptance = draft
+                    let hw = self.hardware.latest
+                    // Fold into the session peaks here, where the samples land — the ring
+                    // eviction must never take a peak with it.
+                    if let v = prefillTps { self.prefillTpsSessionMax = max(v, self.prefillTpsSessionMax ?? v) }
+                    if let v = decodeTps { self.decodeTpsSessionMax = max(v, self.decodeTpsSessionMax ?? v) }
 
                     let sample = StatusSample(
                         time: Date(),
@@ -1159,7 +1168,15 @@ final class AppModel: ObservableObject {
                             hardBudgetBytes: snap?.hardBudgetBytes,
                             contextTokens: snap?.maxContextTokens,
                             physicalRAM: MachineInfo.physicalRAM,
-                            metalMaxWorkingSet: MachineInfo.metalMaxWorkingSet))
+                            metalMaxWorkingSet: MachineInfo.metalMaxWorkingSet,
+                            // macmon rides along when the sampler runs (latest is nil otherwise,
+                            // and stop() clears it, so no stale values leak in after a disable).
+                            hwPowerW: hw?.allPower,
+                            hwCpuUtil: hw?.cpuScaledRatio,
+                            hwGpuUtil: hw?.gpuScaledRatio,
+                            hwCpuTempC: hw?.temp.cpuTempAvg,
+                            hwGpuTempC: hw?.temp.gpuTempAvg,
+                            hwGpuFreqMhz: hw?.gpuFreqMhz))
                     }
                 } else if self.phase == .starting {
                     let alive = self.adoptedPID.map { kill(Int32($0), 0) == 0 } ?? self.server.isRunning

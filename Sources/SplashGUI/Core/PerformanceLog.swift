@@ -27,6 +27,14 @@ nonisolated struct PerformanceSample: Codable {
     var contextTokens: Int? = nil
     var physicalRAM: Int? = nil
     var metalMaxWorkingSet: Int? = nil
+    // macmon hardware stats: present only while the sampler runs, so a sample taken with the
+    // module off simply lacks them. Optional keeps pre-existing day files decodable.
+    var hwPowerW: Double? = nil        // package power, W
+    var hwCpuUtil: Double? = nil       // frequency-weighted busy fraction, 0…1
+    var hwGpuUtil: Double? = nil
+    var hwCpuTempC: Double? = nil
+    var hwGpuTempC: Double? = nil
+    var hwGpuFreqMhz: Int? = nil
 }
 
 // JSONL performance store: logs/performance/YYYY-MM-DD.jsonl under the app data dir. The
@@ -84,6 +92,25 @@ final class PerformanceLog: @unchecked Sendable {
 
     struct Stats { var samplesToday = 0; var totalBytes = 0; var fileCount = 0 }
 
+    // Every retained sample in [from, to] (nil bound = unbounded), oldest first. The exact
+    // timestamp filter runs here because the day-file name only pre-filters the read.
+    static func samples(dir: URL, from: Date? = nil, to: Date? = nil) -> [PerformanceSample] {
+        let lines = JSONLStore(dir: dir).lines(from: from, to: to)
+        var out = lines.compactMap { decodeLine($0) }
+        out.sort { $0.ts < $1.ts }
+        return out.filter { s in
+            if let f = from, s.ts < f { return false }
+            if let t = to, s.ts > t { return false }
+            return true
+        }
+    }
+
+    // Samples as JSONL — the same line shape the day files use, so jq/python read an export
+    // exactly like the log itself.
+    static func jsonl(_ samples: [PerformanceSample]) -> String {
+        samples.compactMap { encodeLine($0) }.joined()
+    }
+
     static func stats(dir: URL, now: Date = Date()) -> Stats {
         let (today, totalBytes, fileCount) = JSONLStore(dir: dir).stats(now: now)
         var s = Stats()
@@ -93,9 +120,9 @@ final class PerformanceLog: @unchecked Sendable {
         return s
     }
 
-    // Every retained sample as CSV, oldest first. The header is stable so a community report
-    // can paste the file straight into a spreadsheet.
-    static func csv(dir: URL) -> String {
+    // Samples as CSV, oldest first (callers pass PerformanceLog.samples for the range).
+    // The header is stable so a community report can paste the file straight into a spreadsheet.
+    static func csv(_ samples: [PerformanceSample]) -> String {
         let header = [
             "timestamp", "model", "engine", "stage",
             "ttft_p50_ms", "ttft_p95_ms", "itl_p50_ms", "itl_p95_ms",
@@ -103,18 +130,9 @@ final class PerformanceLog: @unchecked Sendable {
             "reused_tokens", "cache_lookups", "queued", "prefilling", "decoding",
             "kv_pages_active", "kv_block_tokens", "hard_budget_bytes", "context_tokens",
             "physical_ram_bytes", "metal_max_working_set_bytes",
+            "hw_power_w", "hw_cpu_util", "hw_gpu_util", "hw_cpu_temp_c", "hw_gpu_temp_c",
+            "hw_gpu_freq_mhz",
         ].joined(separator: ",")
-        let fm = FileManager.default
-        let names = ((try? fm.contentsOfDirectory(atPath: dir.path))?
-            .filter { $0.hasSuffix(".jsonl") } ?? []).sorted()
-        var samples: [PerformanceSample] = []
-        for n in names {
-            guard let data = try? Data(contentsOf: dir.appendingPathComponent(n)),
-                  let text = String(data: data, encoding: .utf8) else { continue }
-            samples += text.split(separator: "\n", omittingEmptySubsequences: true)
-                .compactMap { decodeLine(String($0)) }
-        }
-        samples.sort { $0.ts < $1.ts }
         let iso = ISO8601DateFormatter()
         func cell(_ s: String?) -> String {
             guard let s else { return "" }
@@ -134,6 +152,8 @@ final class PerformanceLog: @unchecked Sendable {
                 int(s.decoding), int(s.kvPagesActive), int(s.kvBlockTokens),
                 int(s.hardBudgetBytes), int(s.contextTokens), int(s.physicalRAM),
                 int(s.metalMaxWorkingSet),
+                num(s.hwPowerW), num(s.hwCpuUtil), num(s.hwGpuUtil),
+                num(s.hwCpuTempC), num(s.hwGpuTempC), int(s.hwGpuFreqMhz),
             ].joined(separator: ",")
         }
         return ([header] + rows).joined(separator: "\n") + "\n"
