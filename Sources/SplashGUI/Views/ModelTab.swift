@@ -134,8 +134,8 @@ struct ModelTab: View {
                     .help("Never let a reply end inside its opening thinking block (serve --strict-thinking): while the thinking is open, a stop token cannot end the output, so the answer always follows the reasoning. Off is the engine default. Restart to apply.")
             }
             if model.capabilityFlags.loops {
-                LabeledField("Loop adapter", $model.config.run.loopAdapter, width: 220, prompt: "none")
-                    .help("A looped-Qwen4 adapter's folder (serve --loop-adapter), local or a Hub repository as OWNER/REPO:FOLDER — e.g. sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2 — which runs the loop it names over this Qwen4-35B-A3B model, repeating its middle layers two or three times a token. Blank serves the model unlooped. Restart to apply.")
+                LabeledField("Loop adapter", $model.config.run.loopAdapter, width: 220, prompt: "owner/repo:folder")
+                    .help("A looped-Qwen4 adapter's folder (serve --loop-adapter), local or a Hub repository as OWNER/REPO:FOLDER. Example: sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2 runs the loop it names over this Qwen4-35B-A3B model, repeating its middle layers two or three times a token. Blank serves the model unlooped. Restart to apply.")
             }
             if model.memoryKnobs.ple {
                 LabeledField("PLE memory", $model.config.run.pleMemory, width: 120)
