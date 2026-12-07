@@ -433,6 +433,17 @@ final class SessionProxy: @unchecked Sendable {
         }
     }
 
+    // Test seam: reproduces what macOS does when it fails the listener across sleep — the
+    // listener dies (socket torn down, port released) and the state handler sees .failed.
+    // The real failure is intermittent, so the harness drives this branch directly instead
+    // of betting UAT on an OS coincidence.
+    func simulateListenerFailure(_ err: NWError) {
+        queue.async {
+            self.listener.cancel()
+            self.listenerState(.failed(err))
+        }
+    }
+
     // Backoff ladder indexed by attempt (1-based); nil past the last rung = give up with
     // a note instead of spinning forever. Pure so the harness can pin it.
     nonisolated static func rebuildDelay(attempt: Int) -> Double? {

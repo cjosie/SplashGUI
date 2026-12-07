@@ -1475,6 +1475,7 @@ func runTests() {
     checkLoggingStore()
     checkPerformanceLog()
     checkLoggingPlanning()
+    checkProxyListenerRecovery()
     checkLoggingE2E()
     checkProxyCaps()
     checkX1Wave2()
@@ -2099,6 +2100,76 @@ func checkPerformanceLog() {
     }
     try? FileManager.default.removeItem(at: tmp)
     try? FileManager.default.removeItem(at: tmp2)
+}
+
+// Sleep/wake recovery, deterministically: simulateListenerFailure reproduces what macOS does
+// when it fails the listener across sleep (listener dies, handler sees .failed), because the
+// real failure is intermittent — a green UAT cycle proves nothing by itself.
+func checkProxyListenerRecovery() {
+    guard let pub = SessionProxy.pickInternalPort(publicPort: 43000 + Int.random(in: 0..<900)),
+          let internalPort = SessionProxy.pickInternalPort(publicPort: pub) else {
+        check("failed listener is rebuilt and the port answers again", false, "no free test ports")
+        return
+    }
+    let engine = try? FakeEngine(port: internalPort)
+    engine?.start()
+    let tmp = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("splash-proxyrec-\(UUID().uuidString)", isDirectory: true)
+    let log = SessionLog(dir: tmp)
+    guard let proxy = try? SessionProxy(publicPort: pub, internalPort: internalPort,
+                                        lanBind: false,
+                                        policy: .init(logLocal: true, logLAN: false), log: log)
+    else { check("failed listener is rebuilt and the port answers again", false, "proxy init failed"); return }
+    let notesLock = NSLock()
+    var notes: [String] = []
+    proxy.onNote = { msg in notesLock.lock(); notes.append(msg); notesLock.unlock() }
+    func noteCount(_ frag: String) -> Int {
+        notesLock.lock(); defer { notesLock.unlock() }
+        return notes.filter { $0.contains(frag) }.count
+    }
+    proxy.start()
+    let cameUp = lgWaitUntil(3) { lgRequest("http://127.0.0.1:\(pub)/status") != nil }
+    guard cameUp else {
+        check("failed listener is rebuilt and the port answers again", false, "proxy never came up")
+        return
+    }
+
+    // 1) One failure: the rebuild fires on the ladder's first rung and the fresh listener serves.
+    proxy.simulateListenerFailure(NWError.posix(.EPERM))
+    let recovered = lgWaitUntil(5) { lgRequest("http://127.0.0.1:\(pub)/status") != nil }
+    check("failed listener is rebuilt and the port answers again",
+          recovered && noteCount("rebuilt on") >= 1, "recovered \(recovered)")
+    proxy.stop()
+
+    // 2) Failures that never recover walk the ladder to the give-up note instead of spinning;
+    // then a pending rebuild must not survive stop() (the stopped-guard).
+    notesLock.lock(); notes.removeAll(); notesLock.unlock()
+    guard let pub2 = SessionProxy.pickInternalPort(publicPort: pub + 1),
+          let internal2 = SessionProxy.pickInternalPort(publicPort: pub2),
+          let proxy2 = try? SessionProxy(publicPort: pub2, internalPort: internal2,
+                                         lanBind: false,
+                                         policy: .init(logLocal: true, logLAN: false), log: log)
+    else { check("six straight failures end in the give-up note", false, "no second test port"); return }
+    proxy2.onNote = { msg in notesLock.lock(); notes.append(msg); notesLock.unlock() }
+    let engine2 = try? FakeEngine(port: internal2)
+    engine2?.start()
+    proxy2.start()
+    // .ready arrives async on the proxy queue and resets the attempt counter — wait for the
+    // listener to actually serve before firing, or a mid-burst reset keeps the ladder from
+    // ever reaching give-up.
+    _ = lgWaitUntil(3) { lgRequest("http://127.0.0.1:\(pub2)/status") != nil }
+    for _ in 0..<6 { proxy2.simulateListenerFailure(NWError.posix(.EPERM)) }
+    let gaveUp = lgWaitUntil(1) { noteCount("keeps failing") >= 1 }
+    check("six straight failures end in the give-up note", gaveUp, "\(noteCount("keeps failing"))")
+    proxy2.stop()
+    usleep(1_500_000) // past the first rung (1 s): any pending rebuild must be stopped-guarded
+    let deadAfterStop = lgRequest("http://127.0.0.1:\(pub2)/status") == nil
+    check("stop() after failed listeners resurrects nothing",
+          deadAfterStop && noteCount("rebuilt on") == 0,
+          "port dead \(deadAfterStop), rebuilt notes \(noteCount("rebuilt on"))")
+    engine2?.stop()
+    engine?.stop()
+    try? FileManager.default.removeItem(at: tmp)
 }
 
 func checkLoggingPlanning() {
