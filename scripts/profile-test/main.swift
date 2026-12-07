@@ -21,7 +21,7 @@ func runTests() {
     check("old config decodes — typed values survived",
           cfg.run.maxContext == "100K" && cfg.sampling.temperature == 0.23,
           "\(cfg.run.maxContext) / \(cfg.sampling.temperature)")
-    check("schemaVersion migrated to 10", cfg.run.schemaVersion == 10, "\(cfg.run.schemaVersion ?? -1)")
+    check("schemaVersion migrated to 11", cfg.run.schemaVersion == 11, "\(cfg.run.schemaVersion ?? -1)")
     let brew = EngineInstaller.externalEngineVersion()
     check("schema 7 prefers a Homebrew engine when one is installed",
           brew == nil ? cfg.engineMode == .pinned : cfg.engineMode == .homebrew,
@@ -49,7 +49,7 @@ func runTests() {
     v7.run.thinkingTokenBudget = "16384"
     v7.run.verifyRowsAll = true
     ConfigStore.migrate(&v7)
-    check("v7 config migrates through to schema 10", v7.run.schemaVersion == 10, "\(v7.run.schemaVersion ?? -1)")
+    check("v7 config migrates through to schema 11", v7.run.schemaVersion == 11, "\(v7.run.schemaVersion ?? -1)")
     check("v8 seeds a profile with the current model's live knobs",
           v7.modelProfiles[A]?.pleMemory == "2G"
             && v7.modelProfiles[A]?.expertMemory == "16G"
@@ -83,7 +83,7 @@ func runTests() {
     v8.run.allowedHosts = ["host.docker.internal"]
     v8.run.apiKey = "s3cret"
     ConfigStore.migrate(&v8)
-    check("v8 config migrates through to schema 10", v8.run.schemaVersion == 10, "\(v8.run.schemaVersion ?? -1)")
+    check("v8 config migrates through to schema 11", v8.run.schemaVersion == 11, "\(v8.run.schemaVersion ?? -1)")
     check("v8→v9 preserves already-set additive fields", v8.run.allowedHosts == ["host.docker.internal"]
           && v8.run.apiKey == "s3cret", v8.run.allowedHosts.joined(separator: ","))
 
@@ -95,13 +95,25 @@ func runTests() {
     v9.run.reasoningEffortOverride = "high"
     v9.run.samplingDefaults = ["temperature=0.7"]
     ConfigStore.migrate(&v9)
-    check("v9 config migrates to schema 10", v9.run.schemaVersion == 10, "\(v9.run.schemaVersion ?? -1)")
+    check("v9 config migrates to schema 11", v9.run.schemaVersion == 11, "\(v9.run.schemaVersion ?? -1)")
     check("v9→v10 preserves already-set additive fields and defaults the rest",
           v9.run.reasoningEffortOverride == "high" && v9.run.samplingDefaults == ["temperature=0.7"]
             && v9.run.weights == "original" && v9.run.stateFormat == "fp32"
             && v9.run.cachedStates == "int8" && v9.run.activations.isEmpty
             && v9.run.disableANE == false && v9.run.maxRequestSize.isEmpty,
           v9.run.weights)
+
+    // v10→v11: engine 1.7.8's --strict-thinking and --loop-adapter join as per-model fields.
+    // Additive with the engine's own defaults, so the step rewrites nothing already set.
+    var v10 = AppConfig()
+    v10.run.schemaVersion = 10
+    v10.run.modelID = A
+    v10.run.weights = "auto"
+    ConfigStore.migrate(&v10)
+    check("v10 config migrates to schema 11", v10.run.schemaVersion == 11, "\(v10.run.schemaVersion ?? -1)")
+    check("v10→v11 preserves set fields and defaults the two new ones",
+          v10.run.weights == "auto" && v10.run.strictThinking == false
+            && v10.run.loopAdapter.isEmpty, v10.run.loopAdapter)
 
     // B: switching to an untuned model starts it on its CARD — the thinking-mode set both cards
     // publish (1.0 / 0.95 / 20, reasoning left at model default).
@@ -191,7 +203,7 @@ func runTests() {
           "\(reread.modelProfiles[B]?.sampling.temperature ?? -1)")
     check("typed temp 0.55 survives a save", reread.sampling.temperature == 0.55,
           "\(reread.sampling.temperature)")
-    check("schemaVersion stays 10", reread.run.schemaVersion == 10)
+    check("schemaVersion stays 11", reread.run.schemaVersion == 11)
     // startOnLaunch is absent from this v2 fixture — the tolerant decoder must default it
     // false, not throw the whole config back to factory (the Codable missing-key trap).
     check("startOnLaunch defaults false when the key is absent", reread.startOnLaunch == false)
@@ -297,6 +309,78 @@ func runTests() {
     chs.maxCacheDisk = "0"
     check("cache history spacing withheld when the cache is off",
           !SplashServer.buildArguments(for: chs).contains("--cache-history-spacing"))
+    // The 41st/42nd options (engine 1.7.8): finish-thinking and the loop adapter. Both are
+    // model-shape; the launch path clears them for a model whose family lacks the fact.
+    var s11 = RunConfig()
+    s11.strictThinking = true
+    s11.loopAdapter = "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2"
+    let s11Args = SplashServer.buildArguments(for: s11)
+    check("strict thinking reaches the engine when on", s11Args.contains("--strict-thinking"),
+          s11Args.joined(separator: " "))
+    check("loop adapter reaches the engine",
+          flagValue(s11Args, "--loop-adapter") == "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2",
+          s11Args.joined(separator: " "))
+    let s11Defaults = SplashServer.buildArguments(for: RunConfig())
+    check("schema-11 flags stay off the command line by default",
+          !s11Defaults.contains("--strict-thinking") && !s11Defaults.contains("--loop-adapter"),
+          s11Defaults.joined(separator: " "))
+    // Absent → defaulted, present → round-tripped (the Codable trap, schema-11 edition).
+    let preS11 = #"{"run":{"port":8123,"modelID":"someone/Model:x"}}"#
+    if let p11d = preS11.data(using: .utf8),
+       let p11 = try? JSONDecoder().decode(AppConfig.self, from: p11d) {
+        check("schema-11 fields absent decode defaulted without losing the config",
+              p11.run.strictThinking == false && p11.run.loopAdapter.isEmpty
+                && p11.run.port == 8123 && p11.run.modelID == "someone/Model:x")
+    } else {
+        check("schema-11 fields absent decode defaulted without losing the config", false, "decoder threw")
+    }
+    var s11cfg = AppConfig()
+    s11cfg.run.strictThinking = true
+    s11cfg.run.loopAdapter = "o/r:f"
+    if let s11e = try? JSONEncoder().encode(s11cfg),
+       let s11back = try? JSONDecoder().decode(AppConfig.self, from: s11e) {
+        check("schema-11 fields round-trip through a save",
+              s11back.run.strictThinking && s11back.run.loopAdapter == "o/r:f")
+    } else {
+        check("schema-11 fields round-trip through a save", false, "encode/decode threw")
+    }
+    // The capability facts gate the Model tab and the launch clear. Every curated row resolves
+    // by its family (installed or not — the recorded family agrees with the curated one by the
+    // drift guard's construction); a typed ID not on disk offers both. Stock rows (empty curated
+    // family, e.g. Bonsai) are exempt: when installed, the engine's recorded family decides.
+    let capsDrift = CatalogModel.catalog.filter { entry in
+        guard !entry.family.isEmpty else { return false }
+        let want = (CatalogModel.reasoningSwitchFamilies.contains(entry.family),
+                    CatalogModel.loopingFamilies.contains(entry.family))
+        let got = CatalogModel.capabilityFlags(forModelID: entry.id)
+        return got != want
+    }.map(\.id)
+    check("capability flags match each catalog row's family", capsDrift.isEmpty, "\(capsDrift)")
+    check("a Qwen4 row runs loops, a Qwen3.8 row does not",
+          CatalogModel.capabilityFlags(forModelID: "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M") == (true, true)
+            && CatalogModel.capabilityFlags(forModelID: "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M") == (true, false)
+            && CatalogModel.capabilityFlags(forModelID: "unsloth/flint-GGUF:UD-Q4_K_XL") == (false, false))
+    // Bonsai resolves the deferred caveat: installed, the engine records it as Qwen3.8-27B
+    // (a dense Qwen), so its card offers reasoning switching — the recorded family wins over
+    // the empty curated one. Skipped where Bonsai isn't installed.
+    let bonsaiID = "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0"
+    if EngineFacts.installedFamily(forModelID: bonsaiID) == "Qwen3.8-27B" {
+        check("an installed Bonsai offers reasoning switching per its recorded family",
+              CatalogModel.capabilityFlags(forModelID: bonsaiID) == (true, false),
+              "\(CatalogModel.capabilityFlags(forModelID: bonsaiID))")
+    }
+    check("a typed ID not on disk offers both flags",
+          CatalogModel.capabilityFlags(forModelID: "someone/New-Model:x") == (true, true))
+    // The launch clear: a stale strict-thinking / loop-adapter must not ride to a model whose
+    // family lacks the fact (the saved config keeps them).
+    var clr = RunConfig()
+    clr.modelID = "unsloth/flint-GGUF:UD-Q4_K_XL"
+    clr.strictThinking = true
+    clr.loopAdapter = "o/r:f"
+    clr.clearingUnsupportedMemoryKnobs(forModelID: clr.modelID)
+    check("launch clear drops the schema-11 fields for a family that lacks the fact",
+          clr.strictThinking == false && clr.loopAdapter.isEmpty,
+          "\(clr.strictThinking) \(clr.loopAdapter)")
     var key = RunConfig()
     key.apiKey = "s3cret"
     check("api key never appears in argv (secret → env)",
@@ -573,7 +657,7 @@ func runTests() {
     } else {
         check("schema-10 fields round-trip through a save", false, "encode/decode threw")
     }
-    // The five model-shape fields ride the profile: snapshot captures, apply restores, and a
+    // The model-shape fields ride the profile: snapshot captures, apply restores, and a
     // profile written before they existed decodes them at the engine defaults (the trap).
     var pcfg = AppConfig()
     pcfg.run.modelID = A
@@ -582,6 +666,8 @@ func runTests() {
     pcfg.run.cachedStates = "exact"
     pcfg.run.activations = "bf16"
     pcfg.run.thinkingEndText = "answer now</think>"
+    pcfg.run.strictThinking = true
+    pcfg.run.loopAdapter = "o/r:f"
     pcfg.modelProfiles[A] = ModelProfile.snapshot(of: pcfg)
     var pleft = pcfg
     pleft.run.weights = "original"
@@ -589,24 +675,28 @@ func runTests() {
     pleft.run.cachedStates = "int8"
     pleft.run.activations = ""
     pleft.run.thinkingEndText = ""
+    pleft.run.strictThinking = false
+    pleft.run.loopAdapter = ""
     if let psnap = pcfg.modelProfiles[A] {
         pleft.apply(profile: psnap)
-        check("the five model-shape fields ride the profile",
+        check("the model-shape fields ride the profile",
               pleft.run.weights == "auto" && pleft.run.stateFormat == "bf16"
                 && pleft.run.cachedStates == "exact" && pleft.run.activations == "bf16"
-                && pleft.run.thinkingEndText == "answer now</think>")
+                && pleft.run.thinkingEndText == "answer now</think>"
+                && pleft.run.strictThinking && pleft.run.loopAdapter == "o/r:f")
     } else {
-        check("the five model-shape fields ride the profile", false, "snapshot missing")
+        check("the model-shape fields ride the profile", false, "snapshot missing")
     }
     let legacyS10Profile = #"{"sampling":{"temperature":0.5},"auto":true}"#
     if let lpd = legacyS10Profile.data(using: .utf8),
        let lp = try? JSONDecoder().decode(ModelProfile.self, from: lpd) {
-        check("legacy profile without the schema-10 fields decodes defaulted",
+        check("legacy profile without the schema-10/11 fields decodes defaulted",
               lp.weights == "original" && lp.stateFormat == "fp32" && lp.cachedStates == "int8"
                 && lp.activations.isEmpty && lp.thinkingEndText.isEmpty
+                && lp.strictThinking == false && lp.loopAdapter.isEmpty
                 && lp.sampling.temperature == 0.5)
     } else {
-        check("legacy profile without the schema-10 fields decodes defaulted", false, "decoder threw")
+        check("legacy profile without the schema-10/11 fields decodes defaulted", false, "decoder threw")
     }
 
     // I: the Auto switch resolves the four covered fields at launch.
@@ -671,7 +761,7 @@ func runTests() {
             check("all-auto schema 5 migrates to Auto on", migrated.run.auto == true)
             check("all-auto migration leaves KV at auto",
                   migrated.run.kvFormat == "auto", migrated.run.kvFormat)
-            check("all-auto migration lands on schema 10", migrated.run.schemaVersion == 10)
+            check("all-auto migration lands on schema 11", migrated.run.schemaVersion == 11)
         } else {
             check("all-auto schema 5 migrates to Auto on", false, "fixture write failed")
         }
@@ -1506,6 +1596,7 @@ func checkStockImport() {
         "--cache-history-spacing": "16K", "--api-key": "sekrit",
         "--weights": "auto", "--state-format": "bf16", "--cached-states": "exact",
         "--activations": "bf16", "--thinking-end-text": "answer now</think>",
+        "--strict-thinking": "true", "--loop-adapter": "o/r:f",
         "--sampling-default": "temperature=0.7, top_k=40", "--reasoning-effort": "minimal",
         "--chat-template-file": "/tmp/tpl.jinja", "--max-request-size": "256M",
         "--max-image-pixels": "1048576", "--shutdown-timeout": "10", "--queue-size": "16",
@@ -1558,6 +1649,7 @@ func checkStockImport() {
           c.run.requestTimeout == "5m" && c.run.weights == "auto" && c.run.stateFormat == "bf16"
             && c.run.cachedStates == "exact" && c.run.activations == "bf16"
             && c.run.thinkingEndText == "answer now</think>"
+            && c.run.strictThinking && c.run.loopAdapter == "o/r:f"
             && c.run.samplingDefaults == ["temperature=0.7", "top_k=40"]
             && c.run.reasoningEffortOverride == "minimal"
             && c.run.chatTemplateFile == "/tmp/tpl.jinja" && c.run.maxRequestSize == "256M"
@@ -1569,12 +1661,15 @@ func checkStockImport() {
           !r.skipped.contains { $0.hasPrefix("--request-timeout") || $0.hasPrefix("--weights")
               || $0.hasPrefix("--state-format") || $0.hasPrefix("--sampling-default")
               || $0.hasPrefix("--max-concurrent-requests") || $0.hasPrefix("--activations")
-              || $0.hasPrefix("--cache-history-spacing") })
+              || $0.hasPrefix("--cache-history-spacing") || $0.hasPrefix("--strict-thinking")
+              || $0.hasPrefix("--loop-adapter") })
     check("the imported model got a profile snapshot",
           c.modelProfiles[stock.model]?.maxContext == "131072"
             && c.modelProfiles[stock.model]?.sampling.reasoningEffort == "high"
             && c.modelProfiles[stock.model]?.weights == "auto"
-            && c.modelProfiles[stock.model]?.thinkingEndText == "answer now</think>")
+            && c.modelProfiles[stock.model]?.thinkingEndText == "answer now</think>"
+            && c.modelProfiles[stock.model]?.strictThinking == true
+            && c.modelProfiles[stock.model]?.loopAdapter == "o/r:f")
 
     // Absent flags are the stock app's UNSET, whose engine defaults differ from this app's —
     // they must leave this app's values alone (port, persistent cache) but say so for port.
@@ -2278,7 +2373,7 @@ func checkX1Wave2() {
         check("M10 keyless config decodes with schemaVersion nil",
               cfg.run.schemaVersion == nil, "\(cfg.run.schemaVersion ?? -1)")
         ConfigStore.migrate(&cfg)
-        check("M10 keyless config migrates 1→10", cfg.run.schemaVersion == 10,
+        check("M10 keyless config migrates 1→11", cfg.run.schemaVersion == 11,
               "\(cfg.run.schemaVersion ?? -1)")
         check("M10 v2 ran: the int8 KV pick no longer survives", cfg.run.kvFormat != "int8",
               cfg.run.kvFormat)
@@ -2301,33 +2396,33 @@ func checkX1Wave2() {
     ]]),
        var cfg5 = try? JSONDecoder().decode(AppConfig.self, from: d5) {
         ConfigStore.migrate(&cfg5)
-        check("M10 schema 5 migrates to Auto on and schema 10",
+        check("M10 schema 5 migrates to Auto on and schema 11",
               cfg5.run.auto == true && cfg5.run.kvFormat == "auto"
-                && cfg5.run.schemaVersion == 10,
+                && cfg5.run.schemaVersion == 11,
               "auto=\(cfg5.run.auto) kv=\(cfg5.run.kvFormat) v=\(cfg5.run.schemaVersion ?? -1)")
     } else {
         check("M10 schema 5 fixture decodes", false, "encode/decode threw")
     }
-    // Key present at 10 → untouched.
+    // Key present at 11 → untouched.
     if let d10 = try? JSONSerialization.data(withJSONObject: ["run": [
-        "schemaVersion": 10, "modelID": "someone/Model:x",
+        "schemaVersion": 11, "modelID": "someone/Model:x",
         "maxContext": "64K", "kvFormat": "bf16", "maxCacheDisk": "10G",
     ]]),
        var cfg10 = try? JSONDecoder().decode(AppConfig.self, from: d10) {
         ConfigStore.migrate(&cfg10)
-        check("M10 schema 10 config migrates untouched",
-              cfg10.run.schemaVersion == 10 && cfg10.run.kvFormat == "bf16"
+        check("M10 schema 11 config migrates untouched",
+              cfg10.run.schemaVersion == 11 && cfg10.run.kvFormat == "bf16"
                 && cfg10.run.maxCacheDisk == "10G" && cfg10.run.auto == true
                 && cfg10.modelProfiles.isEmpty,
               "v=\(cfg10.run.schemaVersion ?? -1) kv=\(cfg10.run.kvFormat)")
     } else {
-        check("M10 schema 10 fixture decodes", false, "encode/decode threw")
+        check("M10 schema 11 fixture decodes", false, "encode/decode threw")
     }
-    // A freshly constructed config (nil) migrates 1→10, so the first save writes 10.
+    // A freshly constructed config (nil) migrates 1→11, so the first save writes 11.
     var fresh = AppConfig()
     check("M10 a fresh config starts keyless", fresh.run.schemaVersion == nil)
     ConfigStore.migrate(&fresh)
-    check("M10 a fresh config migrates 1→10", fresh.run.schemaVersion == 10,
+    check("M10 a fresh config migrates 1→11", fresh.run.schemaVersion == 11,
           "\(fresh.run.schemaVersion ?? -1)")
 
     // L11: a save failure sets lastSaveError; a good save clears it.

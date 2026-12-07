@@ -698,6 +698,11 @@ final class AppModel: ObservableObject {
         CatalogModel.memoryKnobs(forID: config.run.modelID)
     }
 
+    // Which schema-11 capability facts gate the Model tab's two engine-1.7.8 fields.
+    var capabilityFlags: (strictThinking: Bool, loops: Bool) {
+        CatalogModel.capabilityFlags(forModelID: config.run.modelID)
+    }
+
     // Resolved run profile for the current model, using the catalog weight estimate when the
     // model hasn't downloaded yet. Cheap: weights size is cached, Metal ceiling read once.
     // Local entries size from their files (and get no Auto profile — the arch gate returns

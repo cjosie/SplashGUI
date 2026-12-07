@@ -448,6 +448,10 @@ final class SplashServer {
         if !config.thinkingEndText.isEmpty {
             args += ["--thinking-end-text", config.thinkingEndText]
         }
+        // Engine 1.7.8's two model-shape options. Each acts on one family fact; the launch path
+        // has already cleared them for a model whose family lacks the fact.
+        if config.strictThinking { args += ["--strict-thinking"] }
+        if !config.loopAdapter.isEmpty { args += ["--loop-adapter", config.loopAdapter] }
         // --reasoning-effort (every request) and --default-reasoning-effort (requests that name
         // none) are mutually exclusive in the engine: the override wins and the default flag
         // stays home, so a serve never refuses to start over a settings combination.
