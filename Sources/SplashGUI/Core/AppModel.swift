@@ -403,9 +403,14 @@ final class AppModel: ObservableObject {
             if !(await self.adoptExistingServer()) { self.autoStartIfNeeded() }
         }
         refreshModelSizeCache()
-        // Retention sweep on launch; day-file names older than the window are deleted.
-        SessionLog.purge(dir: sessionLog.dir, retentionDays: config.loggingRetentionDays)
-        SessionLog.purge(dir: performanceLog.dir, retentionDays: config.loggingRetentionDays)
+        // Retention sweep on launch; day-file names older than the window are deleted. Never
+        // under SPLASHGUI_TEST: the harness constructs AppModel against the live config, and a
+        // test-run purge of the REAL log dirs is a data-loss footgun — a mutated cutoff once
+        // ate a user's session logs that way (2026-12-07).
+        if ProcessInfo.processInfo.environment["SPLASHGUI_TEST"] == nil {
+            SessionLog.purge(dir: sessionLog.dir, retentionDays: config.loggingRetentionDays)
+            SessionLog.purge(dir: performanceLog.dir, retentionDays: config.loggingRetentionDays)
+        }
 
         // A saved "enabled" means the user already consented; start() resolves only and can
         // never download — if macmon vanished since, the card falls back to its prompt.
