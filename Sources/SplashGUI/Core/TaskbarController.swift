@@ -227,8 +227,10 @@ final class TaskbarController: NSObject {
             }
         }
 
-        let topLine = topCells.joined(separator: "  ")
-        let bottomLine = bottomCells.joined(separator: "  ")
+        // One space between cells (owner: two read as ~4 at the bar's size — the cells are
+        // already right-padded to cellWidth, so the gap only needs to separate, not breathe).
+        let topLine = topCells.joined(separator: " ")
+        let bottomLine = bottomCells.joined(separator: " ")
         let full = topLine + "\n" + bottomLine
 
         let attr = NSMutableAttributedString(string: full, attributes: [.font: font, .paragraphStyle: para])
