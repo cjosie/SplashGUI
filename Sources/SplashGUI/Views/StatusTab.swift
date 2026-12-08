@@ -222,15 +222,17 @@ struct StatusTab: View {
     private var chartBlock: some View {
         TimeSeriesChart(samples: model.history, defs: [
             .init(name: "Draft accept", color: .green,
-                  extract: { $0.draftAcceptance }, format: { String(format: "%.0f%%", $0 * 100) }),
+                  extract: { $0.draftAcceptance }, format: { String(format: "%.0f%%", $0 * 100) },
+                  fullScale: 1.0),
             .init(name: "Cache hit", color: .mint,
-                  extract: { $0.cacheHitRate }, format: { String(format: "%.0f%%", $0 * 100) }),
+                  extract: { $0.cacheHitRate }, format: { String(format: "%.0f%%", $0 * 100) },
+                  fullScale: 1.0),
             .init(name: "Prefill tok/s", color: .orange,
                   extract: { $0.prefillTps }, format: { String(format: "%.0f", $0) }),
             .init(name: "Decode tok/s", color: .blue,
                   extract: { $0.decodeTps }, format: { String(format: "%.0f", $0) })
         ], stages: { $0.stage },
-           helpText: "Rolling window (8 min at 1s cadence) of /status samples taken only while the server is actively prefilling or decoding; idle periods leave gaps. Each line scales to the 90th percentile of its own values so bursts don't flatten the rest. The strip below shows request stages: orange prefill, green generation.")
+           helpText: "Rolling window (8 min at 1s cadence) of /status samples taken only while the server is actively prefilling or decoding; idle periods leave gaps. Draft accept and Cache hit are fixed 0–100 % axes; the tok/s lines scale to the 90th percentile of their own window values, so a slow model's line still reads clearly. The strip below shows request stages: orange prefill, green generation.")
     }
 
     private func maximaText(_ fiveMin: Double?, _ session: Double?) -> String {

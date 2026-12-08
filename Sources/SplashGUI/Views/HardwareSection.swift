@@ -143,14 +143,15 @@ struct HardwareSection: View {
             .init(name: "Hottest °C", color: .red,
                   extract: { hottest($0) },
                   format: { String(format: "%.0f°C", $0) },
-                  peakValue: sampler.maxima.hottestTempC),
+                  peakValue: sampler.maxima.hottestTempC,
+                  fullScale: tempAxis),
             .init(name: "CPU", color: .teal,
                   extract: { $0.cpuActiveRatio }, format: { String(format: "%.0f%%", $0 * 100) },
                   peakValue: sampler.maxima.cpuUtil, fullScale: 1.0),
             .init(name: "GPU", color: .indigo,
                   extract: { $0.gpuScaledRatio }, format: { String(format: "%.0f%%", $0 * 100) },
                   peakValue: sampler.maxima.gpuUtil, fullScale: 1.0),
-        ], helpText: "Rolling 8 min of macmon hardware samples, one per second, continuous; idle time renders too (the flat baseline before a request is the reference line). Power is drawn against a real watt axis: the top is this Mac's LEARNED peak draw rounded up to the next 10 W: the highest package power ever recorded here, remembered across launches (no hard tables: the same chip draws different boost power in different machines). It only ever grows, so the idle baseline sinks toward the floor over the first few heavy runs. CPU/GPU utilization are fixed 0–100 %. Temperature keeps per-line 90th-percentile scaling, because a 32→36 °C drift has no meaningful absolute axis and would otherwise hide under the power spikes. The legend peak is the all-time power record (session peak for the other lines).")
+        ], helpText: "Rolling 8 min of macmon hardware samples, one per second, continuous; idle time renders too (the flat baseline before a request is the reference line). Power is drawn against a real watt axis: the top is this Mac's LEARNED peak draw rounded up to the next 10 W: the highest package power ever recorded here, remembered across launches (no hard tables: the same chip draws different boost power in different machines). It only ever grows, so the idle baseline sinks toward the floor over the first few heavy runs. CPU/GPU utilization are fixed 0–100 %. Temperature is drawn against its own real axis too: the top is the hottest sensor reading THIS SESSION rounded up to the next 10 °C (floor 20 °C), so a steady 55 °C reads as steady instead of spiking to the ceiling. The legend peak is the all-time power record (session peak for the other lines).")
         }
     }
 
@@ -168,6 +169,12 @@ struct HardwareSection: View {
     // toward the floor across the first few heavy runs and stays put after that.
     private var powerAxis: Double {
         (max(10, sampler.axisPowerW) / 10).rounded(.up) * 10
+    }
+    // Temp axis top: the session's hottest sensor reading rounded UP to the next 10 °C, floored
+    // at 20 °C. Session-scoped (maxima reset when sampling restarts) — an all-time record would
+    // pin the axis near the throttle point after one heavy run and flatten every later session.
+    private var tempAxis: Double {
+        (max(20, sampler.maxima.hottestTempC ?? 0) / 10).rounded(.up) * 10
     }
     private func clockNote(_ s: MacmonSample) -> String {
         s.cpuTiers.map { "\($0.label) \($0.freqMhz) MHz" }.joined(separator: " · ")
