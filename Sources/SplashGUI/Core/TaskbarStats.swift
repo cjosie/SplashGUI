@@ -76,17 +76,22 @@ enum TaskbarStat: String, CaseIterable {
     }
 
     // A "Show in the bar" unit: either a stacked pair (two stats sharing one cell across the
-    // two rows) or a single stat. This is the toggle granularity the menu offers — one checkbox
-    // per group, not per stat — so the menu stays short as the stat count grows. Toggling a pair
-    // adds or removes both of its stats together.
+    // two rows), a single stat, or the prefill/decode-over-GPU stack (owner's leading column).
+    // This is the toggle granularity the menu offers — one checkbox per group, not per stat — so
+    // the menu stays short as the stat count grows. Toggling a group adds or removes all of its
+    // stats together.
     enum Group: Equatable {
         case pair(TaskbarStat, TaskbarStat)
         case single(TaskbarStat)
+        // The leading column: prefill/decode TAG-TEAM the top row by stage (the row the engine
+        // indicator lives in), GPU reads on the bottom row — one cell, three stats, one toggle.
+        case pdStack
 
         var stats: [TaskbarStat] {
             switch self {
             case let .pair(a, b): return [a, b]
             case let .single(a): return [a]
+            case .pdStack: return [.prefill, .decode, .gpu]
             }
         }
         // Menu label for the group's checkbox.
@@ -94,18 +99,18 @@ enum TaskbarStat: String, CaseIterable {
             switch self {
             case let .pair(a, b): return "\(a.label) / \(b.label)"
             case let .single(a): return a.label
+            case .pdStack: return "Prefill / Decode / GPU"
             }
         }
     }
 
     // The bar's groups in left-to-right order (the two lights are always furthest left, so this
-    // list starts immediately to their right). GPU leads — it is what LLM load runs on — beside
-    // the prefill/decode pair, whose two rows TAG-TEAM by stage (owner): prefill reads on top
-    // while it runs, decode takes the top row when generation starts. context/memory pairs the
-    // model's working set with the machine's RAM; temp/fans pair heat with its cooling response.
+    // list starts immediately to their right). The pdStack leads: prefill/decode swap the top
+    // row by stage with a "P/D" placeholder while idle, GPU reads beneath — one column for the
+    // whole LLM story (owner). context/memory pairs the model's working set with the machine's
+    // RAM; temp/fans pair heat with its cooling response.
     static let barGroups: [Group] = [
-        .single(.gpu),
-        .pair(.prefill, .decode),
+        .pdStack,
         .pair(.context, .memory),
         .pair(.cpu, .power),
         .pair(.temp, .fans),
