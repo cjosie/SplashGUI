@@ -84,6 +84,8 @@ final class AppModel: ObservableObject {
     @Published var hfCacheBytes: Int?
     @Published var engineStep: EngineInstaller.Step = .idle
     @Published var engineProgress: Double = 0
+    @Published var appUpdateStep: AppUpdater.Step = .idle
+    @Published var appUpdateProgress: Double = 0
     @Published var engineVersion: String?
     @Published var engineResolvedVersion: String?
     // The Homebrew-casked engine's version, if one is installed. Read on demand: `brew
@@ -269,6 +271,9 @@ final class AppModel: ObservableObject {
 
     let server = SplashServer()
     let engine = EngineInstaller()
+    // App self-update (GitHub release → DMG → sha256 → bundle swap). Owned here so its state
+    // spans tab switches; the Engine tab observes it through the mirrored @Published below.
+    let appUpdater = AppUpdater()
     // Hardware stats child-process module (opt-in; see Macmon.swift). Owned here so its life
     // spans tab switches; the Status tab observes it.
     let hardware = HardwareSampler()
@@ -383,6 +388,18 @@ final class AppModel: ObservableObject {
         engine.$resolvedVersion.receive(on: RunLoop.main).sink { [weak self] v in
             Task { @MainActor in self?.engineResolvedVersion = v }
         }.store(in: &engineCancels)
+        appUpdater.$step.receive(on: RunLoop.main).sink { [weak self] v in
+            Task { @MainActor in self?.appUpdateStep = v }
+        }.store(in: &engineCancels)
+        appUpdater.$progress.receive(on: RunLoop.main).sink { [weak self] v in
+            Task { @MainActor in self?.appUpdateProgress = v }
+        }.store(in: &engineCancels)
+        // Quiet launch-time update check, same posture as the engine's .latest mode: a failure
+        // returns to idle silently. Gated off under SPLASHGUI_TEST (no network from the harness).
+        if ProcessInfo.processInfo.environment["SPLASHGUI_TEST"] == nil {
+            AppUpdater.purgeStaleStaging()
+            Task { await appUpdater.check(silent: true) }
+        }
     }
 
     // Drops the cached on-disk size when a model has just finished downloading, so the

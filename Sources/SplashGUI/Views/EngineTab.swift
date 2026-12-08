@@ -13,9 +13,13 @@ struct EngineTab: View {
             engineSection
             cacheSection
             neuralSection
+            appUpdateSection
             Text("Restart the server to apply these changes (Apply & Restart in the toolbar).")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+        }
+        .onChange(of: model.appUpdateStep) { _, newValue in
+            if case .installedRestart = newValue { promptRestart() }
         }
     }
 
@@ -123,6 +127,90 @@ struct EngineTab: View {
                 .disabled(model.config.run.disableANE)
                 .help("Calibrate the Neural Engine's share of long prompts again at this start instead of taking the one this Mac kept (serve --recalibrate-ane). Costs start time; use it when the kept calibration looks wrong. The engine refuses it with the Neural Engine off, so it does nothing while the toggle above is on. Restart to apply.")
         }
+    }
+
+    // MARK: App update
+
+    private var appUpdateSection: some View {
+        SettingsSection("SplashGUI") {
+            HStack {
+                Text("This build")
+                Spacer()
+                Text(AppUpdater.currentVersion ?? "?")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                Button("Check for updates") { Task { await model.appUpdater.check() } }
+                    .disabled(isUpdateBusy)
+                    .help("Asks GitHub for the newest SplashGUI release. A quiet check also runs once at launch; this never installs anything by itself.")
+                updateStatusView
+                Spacer()
+            }
+        }
+    }
+
+    private var isUpdateBusy: Bool {
+        switch model.appUpdateStep {
+        case .checking, .downloading, .verifying, .staging, .installing: return true
+        default: return false
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusView: some View {
+        switch model.appUpdateStep {
+        case .idle:
+            EmptyView()
+        case .checking:
+            Text("Checking…").font(.caption).foregroundStyle(.secondary)
+        case .downloading:
+            ProgressView(value: model.appUpdateProgress)
+                .frame(width: 90)
+            Text("Downloading \(Int(model.appUpdateProgress * 100))%")
+                .font(.caption).foregroundStyle(.secondary)
+        case .verifying:
+            Text("Verifying checksum…").font(.caption).foregroundStyle(.secondary)
+        case .staging:
+            Text("Preparing update…").font(.caption).foregroundStyle(.secondary)
+        case .installing:
+            Text("Installing…").font(.caption).foregroundStyle(.secondary)
+        case .upToDate:
+            Text("You're up to date.").font(.caption).foregroundStyle(.secondary)
+        case .updateAvailable(let info):
+            Text("SplashGUI \(info.version) is available.").font(.caption)
+            Button("Install & prepare restart") { installUpdate(info) }
+                .help("Downloads the release DMG, verifies its SHA-256 against GitHub's digest, and swaps this app in place. Nothing runs until you restart.")
+        case .installedRestart:
+            Text("Update installed — restart to run it.").font(.caption)
+            Button("Restart now") { restartApp() }
+        case .failed(let message):
+            Text(message).font(.caption).foregroundStyle(.red)
+        }
+    }
+
+    private func installUpdate(_ info: AppUpdateInfo) {
+        Task {
+            do { try await model.appUpdater.install(info) }
+            catch {
+                model.appUpdateStep = .failed((error as? LocalizedError)?.errorDescription ?? "\(error)")
+            }
+        }
+    }
+
+    private func promptRestart() {
+        let alert = NSAlert()
+        alert.messageText = "Restart SplashGUI to finish the update?"
+        alert.informativeText = "The new version is installed. Restarting stops the server and reloads the model — in-flight requests are lost. Choose Later to restart the app yourself."
+        alert.addButton(withTitle: "Restart now")
+        alert.addButton(withTitle: "Later")
+        if alert.runModal() == .alertFirstButtonReturn { restartApp() }
+    }
+
+    private func restartApp() {
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL,
+                                           configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+        NSApp.terminate(nil)
     }
 
     private var installedEngineText: String {

@@ -40,9 +40,8 @@ struct EngineResolver {
     }
 
     // The live half: GET /releases/latest, then the .sha256 asset (a ~70-byte text file).
-    // Anonymous GitHub API is capped at 60 requests/hour/IP — one per Start is far under.
     static func latest() async -> EnginePin? {
-        guard let release = try? await fetchJSON(latestAPI),
+        guard let release = try? await GitHubAPI.fetchJSON(latestAPI),
               let tag = release["tag_name"] as? String,
               let assets = release["assets"] as? [[String: Any]] else { return nil }
         let names = assets.compactMap { $0["name"] as? String }
@@ -53,26 +52,8 @@ struct EngineResolver {
         return pin(tagName: tag, assetNames: names, sha256Text: text)
     }
 
-    private static func request(_ url: String) -> URLRequest? {
-        guard let u = URL(string: url) else { return nil }
-        var r = URLRequest(url: u, timeoutInterval: 15)
-        // The API serves versioned JSON only by default; pin the media type so a change cannot rename tag_name/assets.
-        r.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        return r
-    }
-
-    private static func fetchJSON(_ url: String) async throws -> [String: Any] {
-        guard let r = request(url) else { throw URLError(.badURL) }
-        let (data, resp) = try await URLSession.shared.data(for: r)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw URLError(.badServerResponse)
-        }
-        return obj
-    }
-
     private static func fetchText(_ url: String) async throws -> String {
-        guard let r = request(url) else { throw URLError(.badURL) }
+        guard let r = GitHubAPI.request(url) else { throw URLError(.badURL) }
         let (data, resp) = try await URLSession.shared.data(for: r)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let text = String(data: data, encoding: .utf8) else {

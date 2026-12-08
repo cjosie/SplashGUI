@@ -1352,6 +1352,7 @@ func runTests() {
     checkLoggingE2E()
     checkProxyCaps()
     checkX1Wave2()
+    checkAppUpdater()
 
     checkClientBadPort()
     checkStartStopRace()
