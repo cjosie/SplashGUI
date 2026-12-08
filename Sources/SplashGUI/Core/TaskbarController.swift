@@ -198,17 +198,30 @@ final class TaskbarController: NSObject {
             // cells shift left (sizeToFit re-fits the item), so the bar only spends space on
             // readouts that mean something at this moment.
             let w = TaskbarStat.cellWidth
+            let blank = String(repeating: " ", count: w)
             switch group {
             case let .pair(a, b):
                 let showA = bar.contains(a) && hasData(a)
                 let showB = bar.contains(b) && hasData(b)
                 if !showA && !showB { continue }
-                topCells.append(padEnd(showA ? token(a) : String(repeating: " ", count: w), w))
-                bottomCells.append(padEnd(showB ? token(b) : String(repeating: " ", count: w), w))
+                topCells.append(padEnd(showA ? token(a) : blank, w))
+                bottomCells.append(padEnd(showB ? token(b) : blank, w))
+            case let .triple(lead, pre, dec):
+                // GPU on top; prefill/decode share the two rows beneath and SWAP places as the
+                // stage changes (owner's layout): prefill reads on top while it runs, decode takes
+                // the top row when generation starts — both stats stay visible, neither row is
+                // wasted on an impossible pairing. Concurrent prefill+decode (multi-stream) is not
+                // a case the engine presents here; prefill wins the top row if both are somehow set.
+                let showLead = bar.contains(lead) && hasData(lead)
+                let showPre = bar.contains(pre) && hasData(pre)
+                let showDec = bar.contains(dec) && hasData(dec)
+                if !showLead && !showPre && !showDec { continue }
+                topCells.append(padEnd(showPre ? token(pre) : (showLead ? token(lead) : blank), w))
+                bottomCells.append(padEnd(showDec ? token(dec) : blank, w))
             case let .single(a):
                 guard bar.contains(a), hasData(a) else { continue }
                 topCells.append(padEnd(token(a), w))
-                bottomCells.append(String(repeating: " ", count: w))
+                bottomCells.append(blank)
             }
         }
 

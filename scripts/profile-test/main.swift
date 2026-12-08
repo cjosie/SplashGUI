@@ -2772,13 +2772,14 @@ func checkX1Wave2() {
     check("taskbar groups cover every toggleable stat exactly once, lights excluded",
           Set(groupStats) == toggledStats && groupStats.count == toggledStats.count,
           "groups=\(groupStats.count) toggleable=\(toggledStats.count)")
-    check("taskbar groups pair context/memory, prefill/decode, cpu/gpu, power/temp",
-          TaskbarStat.barGroups.first == .pair(.context, .memory)
-            && TaskbarStat.barGroups.contains(.pair(.prefill, .decode))
-            && TaskbarStat.barGroups.contains(.pair(.cpu, .gpu))
-            && TaskbarStat.barGroups.contains(.pair(.power, .temp))
-            && TaskbarStat.barGroups.contains(.single(.fans)),
+    check("taskbar groups: GPU leads over the prefill/decode stack, then the owner's pairs",
+          TaskbarStat.barGroups.first == .triple(.gpu, .prefill, .decode)
+            && TaskbarStat.barGroups.contains(.pair(.context, .memory))
+            && TaskbarStat.barGroups.contains(.pair(.cpu, .power))
+            && TaskbarStat.barGroups.contains(.pair(.temp, .fans)),
           "first=\(TaskbarStat.barGroups.first.map { $0.title } ?? "nil")")
+    check("taskbar prefixes: temp is T, ttft is Q (owner)",
+          TaskbarStat.temp.barLabel == "T" && TaskbarStat.ttft.barLabel == "Q")
     // Uniform title grid: every stat's cell (prefix + right-aligned numeric field + unit) must
     // fit inside cellWidth, and the one-letter prefixes must be unique — a shared letter makes
     // two stats read alike in the bar. The controller pads each cell to cellWidth so all numeric

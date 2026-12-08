@@ -63,29 +63,33 @@ enum TaskbarStat: String, CaseIterable {
         case .prefill: return "P"
         case .decode: return "D"
         case .context: return "X"
-        case .ttft: return "T"
+        case .ttft: return "Q"      // Q for latency; T belongs to temp (owner)
         case .scheduler: return "S"
         case .cacheHit: return "H"
         case .power: return "W"
         case .cpu: return "C"
         case .gpu: return "G"
-        case .temp: return "M"
+        case .temp: return "T"
         case .fans: return "F"
         case .memory: return "R"
         }
     }
 
-    // A "Show in the bar" unit: either a stacked pair (first stat on top, second below) or a
-    // single stat. This is the toggle granularity the menu offers — one checkbox per group, not per
-    // stat — so the menu stays short as the stat count grows. Toggling a pair adds or removes both
-    // of its stats together.
+    // A "Show in the bar" unit: either a stacked pair (first stat on top, second below), a
+    // triple (top stat over the prefill/decode stack — GPU leads because that is what LLM load
+    // runs on, and the engine never prefills and decodes at once for a single stream, so one of
+    // the two lower rows is always the live one), or a single stat. This is the toggle
+    // granularity the menu offers — one checkbox per group, not per stat — so the menu stays
+    // short as the stat count grows. Toggling a pair adds or removes both of its stats together.
     enum Group: Equatable {
         case pair(TaskbarStat, TaskbarStat)
+        case triple(TaskbarStat, TaskbarStat, TaskbarStat)
         case single(TaskbarStat)
 
         var stats: [TaskbarStat] {
             switch self {
             case let .pair(a, b): return [a, b]
+            case let .triple(a, b, c): return [a, b, c]
             case let .single(a): return [a]
             }
         }
@@ -93,24 +97,25 @@ enum TaskbarStat: String, CaseIterable {
         var title: String {
             switch self {
             case let .pair(a, b): return "\(a.label) / \(b.label)"
+            case let .triple(a, b, c): return "\(a.label) / \(b.label) / \(c.label)"
             case let .single(a): return a.label
             }
         }
     }
 
     // The bar's groups in left-to-right order (the two lights are always furthest left, so this
-    // list starts immediately to their right). context/memory leads because it pairs the model's
-    // working set with the machine's RAM and sits beside the memory-pressure light. Pairs still
-    // without a natural partner (fans for now) stay single until one is chosen.
+    // list starts immediately to their right). GPU leads over the prefill/decode stack — owner's
+    // layout: the GPU cell is what LLM load shows on first, and P/D share the column beneath it
+    // because the stages alternate. context/memory pairs the model's working set with the
+    // machine's RAM; temp/fans pair heat with its cooling response.
     static let barGroups: [Group] = [
+        .triple(.gpu, .prefill, .decode),
         .pair(.context, .memory),
-        .pair(.prefill, .decode),
-        .pair(.cpu, .gpu),
-        .pair(.power, .temp),
+        .pair(.cpu, .power),
+        .pair(.temp, .fans),
         .single(.scheduler),
         .single(.ttft),
         .single(.cacheHit),
-        .single(.fans),
     ]
 
     // Uniform title-grid geometry: EVERY group cell is exactly `cellWidth` chars — prefix in
