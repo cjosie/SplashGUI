@@ -17,6 +17,17 @@ final class LogRing {
         defer { lock.unlock() }
         return lines
     }
+
+    // Drop every line from a prior run. The ring outlives stop()/start() (the SplashServer
+    // instance and its LogRing are kept alive by AppModel), so without this a previous run's
+    // last "Downloading …(100%)" / "layer-66" line is still the newest match when a new run
+    // begins — every log parser reads stale progress for the first few hundred ms. Called from
+    // launch() so each run starts with an empty ring.
+    func reset() {
+        lock.lock()
+        lines.removeAll()
+        lock.unlock()
+    }
 }
 
 final class SplashServer {
@@ -32,25 +43,52 @@ final class SplashServer {
 
     static let logFileURL = AppPaths.dataDir.appendingPathComponent("server.log")
 
+    // The SIGTERM→SIGKILL grace shared by every kill path (stop()'s timer, the quit handler,
+    // the watchdog script): derived from the launched config's --shutdown-timeout so a
+    // long-drain engine is never cut short.
+    var killGraceInterval: TimeInterval {
+        Self.killTimerInterval(shutdownTimeout: launchShutdownTimeout)
+    }
+
     func spawnWatchdog(serverPID: Int, appPID: Int) {
         stopWatchdog()
+        // 0.1 s poll ticks over the derived grace, not a fixed 1.2 s.
+        let graceTicks = Int(killGraceInterval * 10)
         let script = """
         exec 2>>/tmp/splashgui-watchdog.log
         SERVER=\(serverPID)
         APP=\(appPID)
         echo "$(date +%T) armed: server=$SERVER app=$APP"
+        # Kill the whole tree, not just the wrapper PID: the serve-native grandchild can
+        # outlive a KILL of its parent and hold the port (documented orphan fact).
+        kill_tree() {
+          for c in $(pgrep -P $2 2>/dev/null); do kill_tree $1 $c; done
+          kill -$1 $2 2>/dev/null
+        }
+        # Snapshot the whole tree's PIDs while they are still linked: a grandchild reparented
+        # when the wrapper exits becomes unreachable by pgrep -P, and a per-PID kill -0 still
+        # works on it. The post-TERM wait checks the snapshot, not just the wrapper: the
+        # wrapper can exit while the grandchild is still draining, and a wrapper-only check
+        # would log "exited" and never KILL the leftover that holds the port.
+        tree_pids() {
+          echo "$1"
+          for c in $(pgrep -P "$1" 2>/dev/null); do tree_pids "$c"; done
+        }
         while kill -0 $SERVER 2>/dev/null; do
           if ! kill -0 $APP 2>/dev/null; then
-            echo "$(date +%T) app gone; TERM $SERVER"
-            kill -TERM $SERVER 2>/dev/null
+            echo "$(date +%T) app gone; TERM tree of $SERVER"
+            PIDS=$(tree_pids $SERVER)
+            kill_tree TERM $SERVER
             i=0
-            while [ $i -lt 12 ]; do
-              kill -0 $SERVER 2>/dev/null || { echo "$(date +%T) exited"; exit 0; }
+            while [ $i -lt \(graceTicks) ]; do
+              alive=0
+              for p in $PIDS; do kill -0 $p 2>/dev/null && alive=1; done
+              [ $alive -eq 0 ] && { echo "$(date +%T) tree gone"; exit 0; }
               sleep 0.1
               i=$((i+1))
             done
-            echo "$(date +%T) still alive; KILL $SERVER"
-            kill -KILL $SERVER 2>/dev/null
+            echo "$(date +%T) still alive; KILL tree of $SERVER"
+            for p in $PIDS; do kill -KILL $p 2>/dev/null; done
             exit 0
           fi
           sleep 1
@@ -155,6 +193,13 @@ final class SplashServer {
         // derives its interval from it.
         launchShutdownTimeout = config.shutdownTimeout
 
+        // A fresh run starts with an empty ring: the LogRing instance outlives stop()/start()
+        // (AppModel keeps the SplashServer alive), so without this the prior run's last
+        // "Downloading …(100%)" line is still the newest match and poisons every parser for
+        // the first few hundred ms of the new run.
+        log.reset()
+        ingestLock.lock(); ingests = [Data(), Data()]; ingestLock.unlock()
+
         let p = Process()
         p.executableURL = URL(fileURLWithPath: target.executable)
         p.arguments = target.prefixArgs + Self.buildArguments(for: config, revision: revision,
@@ -182,12 +227,12 @@ final class SplashServer {
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            self?.ingest(data)
+            self?.ingest(data, which: 0)
         }
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            self?.ingest(data)
+            self?.ingest(data, which: 1)
         }
 
         p.terminationHandler = { [weak self] proc in
@@ -196,6 +241,9 @@ final class SplashServer {
             // RunLoop.main, AppModel callers are @MainActor) — so `process`, `killTimer` and
             // `logFile` never mutate off-main.
             DispatchQueue.main.async {
+                // Emit any carried tail first: a final line the engine did not
+                // newline-terminate would otherwise sit in the buffer forever.
+                self?.flushIngests()
                 self?.process = nil
                 self?.killTimer?.invalidate()
                 self?.killTimer = nil
@@ -239,12 +287,62 @@ final class SplashServer {
         kill(p.processIdentifier, SIGKILL)
     }
 
-    private func ingest(_ data: Data) {
-        guard let text = String(data: data, encoding: .utf8) else { return }
+    // Per-stream carry for a multi-byte UTF-8 sequence straddling a read boundary: the old
+    // String(data:, encoding: .utf8) returned nil for the whole chunk, dropping complete lines
+    // along with the partial tail. Each pipe's handler runs on its own queue, so the carries
+    // are lock-guarded (the two streams never share a carry — cross-stream order is
+    // non-deterministic by design, see L7).
+    private let ingestLock = NSLock()
+    private var ingests: [Data] = [Data(), Data()]
+    // A carry with no line end at all that has grown this big is a runaway (binary on the
+    // pipe, a bar that never terminates): drop it with a log note rather than grow
+    // without bound. Internal so the harness can pin the bound.
+    static let ingestCarryCap = 1024 * 1024
+
+    func ingest(_ data: Data, which: Int) {
+        ingestLock.lock()
+        var buf = ingests[which] + data
+        // Split on the last \n or \r: the engine's piped lines end in \n, but a tqdm-style
+        // \r-only bar must still surface live (the old code split on \r too; carrying on
+        // \n alone would hold the bar until a \n arrived).
+        let lastEnd = buf.lastIndex(where: { $0 == 0x0A || $0 == 0x0D })
+        if let lastEnd {
+            ingests[which] = Data(buf[(buf.index(after: lastEnd))...])
+            buf = Data(buf[..<lastEnd])
+        } else {
+            if ingests[which].count >= Self.ingestCarryCap {
+                let dropped = ingests[which].count
+                ingests[which] = Data()
+                buf = data
+                ingestLock.unlock()
+                log.append("- dropped \(dropped) bytes of unterminated pipe data")
+                return
+            }
+            ingests[which] = buf
+            ingestLock.unlock()
+            return
+        }
+        ingestLock.unlock()
+        emit(buf)
+    }
+
+    private func emit(_ buf: Data) {
+        guard let text = String(data: buf, encoding: .utf8) else { return }
         for line in text.split(omittingEmptySubsequences: true, whereSeparator: { $0 == "\n" || $0 == "\r" }) {
             log.append(String(line))
             logFile?.write(Data((String(line) + "\n").utf8))
         }
+    }
+
+    // Emit whatever carry is left when the process exits: a final line the engine did not
+    // newline-terminate would otherwise sit in the buffer forever. Called from the
+    // termination handler before the "- exited" note.
+    func flushIngests() {
+        ingestLock.lock()
+        let carries = ingests
+        ingests = [Data(), Data()]
+        ingestLock.unlock()
+        for buf in carries where !buf.isEmpty { emit(buf) }
     }
 
     static func buildArguments(for config: RunConfig, revision: String? = nil,
@@ -331,6 +429,12 @@ final class SplashServer {
         if !config.cacheDir.isEmpty, cachePersistence {
             args += ["--cache-dir", config.cacheDir]
         }
+        // How far apart the SSD cache writes the points of a conversation's earlier turns. The
+        // engine refuses a non-default spacing with the tier off (serve_options.py:1091), so it
+        // follows the same gating as the write limit above.
+        if !config.cacheHistorySpacing.isEmpty, config.maxCacheDisk.lowercased() != "0" {
+            args += ["--cache-history-spacing", config.cacheHistorySpacing]
+        }
         // ── Schema-10 full-exposure flags. Model-shape ones first; the launch path already
         // cleared the state precisions for a model without a recurrent state.
         // "original" is the engine's default; "auto" is the only other choice and is meaningful
@@ -344,6 +448,13 @@ final class SplashServer {
         if !config.thinkingEndText.isEmpty {
             args += ["--thinking-end-text", config.thinkingEndText]
         }
+        // Engine 1.7.8's two model-shape options. Each acts on one family fact; the launch path
+        // has already cleared them for a model whose family lacks the fact.
+        if config.strictThinking { args += ["--strict-thinking"] }
+        // Trimmed at the argv chokepoint like allowedHosts: a stray space in a pasted value
+        // breaks the engine's Hub-repo parsing and fails the whole launch.
+        let loop = config.loopAdapter.trimmingCharacters(in: .whitespaces)
+        if !loop.isEmpty { args += ["--loop-adapter", loop] }
         // --reasoning-effort (every request) and --default-reasoning-effort (requests that name
         // none) are mutually exclusive in the engine: the override wins and the default flag
         // stays home, so a serve never refuses to start over a settings combination.

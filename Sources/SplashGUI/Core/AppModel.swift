@@ -39,6 +39,9 @@ final class AppModel: ObservableObject {
     // visible instead of silently losing edits (ConfigStore.save swallows the throw into
     // lastSaveError, which we mirror here after each actual save).
     @Published private(set) var configSaveError: String?
+    // The last config-load failure, surfaced the same way: a corrupt hand-edit is moved aside and
+    // reported here instead of being silently replaced by factory defaults on the next save.
+    @Published private(set) var configLoadError: String?
     // The pending debounced save; each config write cancels and restarts it so a keystroke
     // burst coalesces into one write ~0.5 s after the last edit.
     private var configSaveTask: Task<Void, Never>?
@@ -101,6 +104,10 @@ final class AppModel: ObservableObject {
     private func updateLoadProgress() async {
         guard phase == .starting else {
             if loadProgress != nil { loadProgress = nil }
+            // Reset the stage alongside the progress: a stale stage string could otherwise
+            // linger past stop() (the renderer gates on .starting, so visibility is a nit —
+            // but the pair should reset together).
+            loadStage = ""
             loadStartedAt = nil
             return
         }
@@ -163,11 +170,16 @@ final class AppModel: ObservableObject {
     // a blob off its .incomplete name when it finishes, so counting only incomplete files drops
     // each finished shard and the bar jumps backward on multi-blob models.
     private func downloadFraction(from lines: [String], since: Date?) async -> Double? {
+        // The engine's own progress line — "Downloading <id>: 22.54 of 32.18 GB (70%)" — is
+        // authoritative and matches the log tail. Check it first: the "Fetching N file(s), X GB"
+        // total can disagree with the real download size (cached files are reused), and the only
+        // "%|" tqdm bars in the log can be stale file-count bars from startup ("Fetching 2 files:
+        // 100%") that the fallback below would misread as 100% download progress.
+        if let pct = engineDownloadPercent(from: lines) { return Double(pct) / 100.0 }
+
         var totalBytes: Double?
         for line in lines {
-            guard let r = line.range(of: "file(s), ") else { continue }
-            let digits = line[r.upperBound...].prefix(while: { $0.isNumber || $0 == "." })
-            if let gb = Double(digits) { totalBytes = gb * 1e9 }
+            if let gb = AppModel.fetchTotalBytes(from: line) { totalBytes = gb }
         }
         guard let totalBytes, totalBytes > 0 else { return nil }
 
@@ -202,6 +214,35 @@ final class AppModel: ObservableObject {
             }
         }
         return doneBytes
+    }
+
+    // The "Fetching N file(s), X GB, from ..." total (hub.py:665), in bytes, or nil when the
+    // line carries no GB total. Non-GB units are skipped (nil) rather than guessed at. Internal
+    // so the harness can pin the format: the unit token must be read after skipping the space
+    // between the number and "GB" — reading letters straight off the digits reads "" on the
+    // real line and silently disables the fallback this feeds.
+    nonisolated static func fetchTotalBytes(from line: String) -> Double? {
+        guard let r = line.range(of: "file(s), ") else { return nil }
+        let digits = line[r.upperBound...].prefix(while: { $0.isNumber || $0 == "." })
+        var rest = line[r.upperBound...][digits.endIndex...]
+        while let c = rest.first, !c.isLetter { rest = rest.dropFirst() }
+        let unit = rest.prefix(while: { $0.isLetter })
+        guard let gb = Double(digits), unit.lowercased() == "gb" else { return nil }
+        return gb * 1e9
+    }
+
+    // Last "Downloading <id>: X of Y GB (Z%)" line's Z. The engine prints one per tick while a
+    // model downloads; nothing else in the log matches this shape.
+    private func engineDownloadPercent(from lines: [String]) -> Int? {
+        for line in lines.reversed() {
+            guard line.hasPrefix("Downloading "),
+                  let open = line.lastIndex(of: "("), line.hasSuffix(")") else { continue }
+            let digits = line[line.index(after: open)...].dropLast().prefix(while: { $0.isNumber })
+            if let value = Int(String(digits)), (0...100).contains(value) {
+                return value
+            }
+        }
+        return nil
     }
 
     private func tqdmPercent(from lines: [String]) -> Int? {
@@ -243,21 +284,22 @@ final class AppModel: ObservableObject {
         return nil
     }
 
-    private func maxTps(_ keyPath: KeyPath<StatusSample, Double?>, within seconds: Double? = nil) -> Double? {
-        let source: [StatusSample]
-        if let seconds {
-            let cutoff = Date().addingTimeInterval(-seconds)
-            source = history.filter { $0.time >= cutoff }
-        } else {
-            source = history
-        }
-        return source.compactMap { $0[keyPath: keyPath] }.max()
+    private func maxTps(_ keyPath: KeyPath<StatusSample, Double?>, within seconds: Double) -> Double? {
+        let cutoff = Date().addingTimeInterval(-seconds)
+        return history.filter { $0.time >= cutoff }.compactMap { $0[keyPath: keyPath] }.max()
     }
+
+    // Session peaks for the tok/s cards: stored scalars updated per poll, NOT maxima over
+    // `history` — history is an 8-minute ring (480 × 1 s ticks), so computing "session" maxima
+    // from it made the displayed peak silently decay as samples evicted (known-issues.md).
+    // Reset at each start(); they live until the next engine run or app quit.
+    @Published var prefillTpsSessionMax: Double?
+    @Published var decodeTpsSessionMax: Double?
 
     var prefillMax5m: Double? { maxTps(\.prefillTps, within: 300) }
     var decodeMax5m: Double? { maxTps(\.decodeTps, within: 300) }
-    var prefillMaxSession: Double? { maxTps(\.prefillTps) }
-    var decodeMaxSession: Double? { maxTps(\.decodeTps) }
+    var prefillMaxSession: Double? { prefillTpsSessionMax }
+    var decodeMaxSession: Double? { decodeTpsSessionMax }
 
     var reasoningEffortBinding: Binding<String?> {
         Binding(
@@ -323,6 +365,12 @@ final class AppModel: ObservableObject {
 
     init() {
         config = ConfigStore.shared.load()
+        configLoadError = ConfigStore.shared.lastLoadError
+        // Warm the `splash families` cache off-main at launch. ModelTab's body reads it
+        // (per-model memory knobs), and families() shells the engine synchronously with a 10 s
+        // timeout + 2 s grace — a hung engine binary would freeze the main thread ~12 s on first
+        // ModelTab render. Doing it here means the render hits a warm cache.
+        Task.detached { _ = EngineFacts.families() }
         logTimer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -346,9 +394,17 @@ final class AppModel: ObservableObject {
                 self?.saveConfigNow()
             }
             if let pid = AppModel.serverKillPID {
+                // The grace is derived from the launched --shutdown-timeout, like every other
+                // kill path — a fixed 1.2 s cut a 15 s-drain engine short on quit. The read
+                // hops through assumeIsolated: 'server' is main-actor state and this closure
+                // is Sendable — the notification arrives on the main thread, as the
+                // hardware/save block above already assumes.
+                let graceTicks = MainActor.assumeIsolated {
+                    Int((self?.server.killGraceInterval ?? 8.0) * 10)
+                }
                 kill(Int32(pid), SIGTERM)
                 var waited = 0
-                while waited < 12 {
+                while waited < graceTicks {
                     if kill(Int32(pid), 0) != 0 { break }
                     usleep(100_000)
                     waited += 1
@@ -362,9 +418,14 @@ final class AppModel: ObservableObject {
             if !(await self.adoptExistingServer()) { self.autoStartIfNeeded() }
         }
         refreshModelSizeCache()
-        // Retention sweep on launch; day-file names older than the window are deleted.
-        SessionLog.purge(dir: sessionLog.dir, retentionDays: config.loggingRetentionDays)
-        SessionLog.purge(dir: performanceLog.dir, retentionDays: config.loggingRetentionDays)
+        // Retention sweep on launch; day-file names older than the window are deleted. Never
+        // under SPLASHGUI_TEST: the harness constructs AppModel against the live config, and a
+        // test-run purge of the REAL log dirs is a data-loss footgun — a mutated cutoff once
+        // ate a user's session logs that way (2026-12-07).
+        if ProcessInfo.processInfo.environment["SPLASHGUI_TEST"] == nil {
+            SessionLog.purge(dir: sessionLog.dir, retentionDays: config.loggingRetentionDays)
+            SessionLog.purge(dir: performanceLog.dir, retentionDays: config.loggingRetentionDays)
+        }
 
         // A saved "enabled" means the user already consented; start() resolves only and can
         // never download — if macmon vanished since, the card falls back to its prompt.
@@ -672,6 +733,11 @@ final class AppModel: ObservableObject {
         CatalogModel.memoryKnobs(forID: config.run.modelID)
     }
 
+    // Which schema-11 capability facts gate the Model tab's two engine-1.7.8 fields.
+    var capabilityFlags: (strictThinking: Bool, loops: Bool) {
+        CatalogModel.capabilityFlags(forModelID: config.run.modelID)
+    }
+
     // Resolved run profile for the current model, using the catalog weight estimate when the
     // model hasn't downloaded yet. Cheap: weights size is cached, Metal ceiling read once.
     // Local entries size from their files (and get no Auto profile — the arch gate returns
@@ -789,6 +855,9 @@ final class AppModel: ObservableObject {
         lastError = nil
         guard canStart else { return }
         weightsRefreshedThisRun = false
+        // A new engine run is a new session for the tok/s peaks (known-issues.md).
+        prefillTpsSessionMax = nil
+        decodeTpsSessionMax = nil
         if config.run.modelID.isEmpty {
             startBlocked("No model ID set. Pick one from the Model popup, or Custom… and type owner/repo[:variant].")
             return
@@ -992,10 +1061,17 @@ final class AppModel: ObservableObject {
         modelFootprintCache = nil
         // The hardware chart joins this clock while the server runs (see HardwareSampler).
         hardware.pollDriven = true
+        let gen = startGeneration
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                // A resumed iteration after stop() must not rewrite status, gauges,
+                // effectiveModel, or phase over stop()'s resets: stop() cancels this Task
+                // and bumps startGeneration, so recheck both after every await — the same
+                // guard pattern start() uses (startStillValid).
+                let stillValid = { !Task.isCancelled && gen == self.startGeneration }
                 let isReady = await self.client.ready()
+                guard stillValid() else { return }
                 if isReady {
                     self.phase = .ready
                     // A model that just finished downloading now has a real on-disk size; re-read
@@ -1003,6 +1079,12 @@ final class AppModel: ObservableObject {
                     if !self.weightsRefreshedThisRun {
                         self.weightsRefreshedThisRun = true
                         self.refreshModelSizeCache(force: true)
+                        // A finished download changes what the install-state caches assumed:
+                        // the new model's family now resolves (memory knobs) and local entries'
+                        // files just landed (status line). Both caches would otherwise keep the
+                        // pre-install answer until the engine version changes or the app restarts.
+                        CatalogModel.invalidateKnobsCache()
+                        LocalStatusCache.invalidate()
                     }
                     // The HF cache walk costs ~18 ms over a few hundred blobs — too much for the
                     // main actor once a second. Off-main, on a slow cadence: that cache only
@@ -1014,10 +1096,12 @@ final class AppModel: ObservableObject {
                         let bytes = await Task.detached(priority: .utility) {
                             MachineInfo.hfCacheBytes()
                         }.value
+                        guard stillValid() else { return }
                         self.hfCacheBytes = bytes
                     }
                     self.hfCacheCountdown -= 1
                     let snap = await self.client.fetchStatus()
+                    guard stillValid() else { return }
                     self.status = snap
                     // The footprint is a live gauge (it moves with load), so it gets its own
                     // ~5 s countdown rather than riding the 15-tick cache refresh; the sysctl
@@ -1027,6 +1111,7 @@ final class AppModel: ObservableObject {
                         let bytes = await Task.detached(priority: .utility) {
                             MachineInfo.serverFootprint(parentPID: pid)
                         }.value
+                        guard stillValid() else { return }
                         self.modelFootprintCache = bytes
                     }
                     self.footprintCountdown -= 1
@@ -1063,10 +1148,16 @@ final class AppModel: ObservableObject {
                     } else {
                         metrics = [:]
                     }
+                    guard stillValid() else { return }
                     let draft = metrics["splash_draft_acceptance_ratio"]
                     let decodeTps = metrics["splash_decode_tokens_per_second"]
                     let prefillTps = metrics["splash_prefill_tokens_per_second"]
                     self.draftAcceptance = draft
+                    let hw = self.hardware.latest
+                    // Fold into the session peaks here, where the samples land — the ring
+                    // eviction must never take a peak with it.
+                    if let v = prefillTps { self.prefillTpsSessionMax = max(v, self.prefillTpsSessionMax ?? v) }
+                    if let v = decodeTps { self.decodeTpsSessionMax = max(v, self.decodeTpsSessionMax ?? v) }
 
                     let sample = StatusSample(
                         time: Date(),
@@ -1111,7 +1202,15 @@ final class AppModel: ObservableObject {
                             hardBudgetBytes: snap?.hardBudgetBytes,
                             contextTokens: snap?.maxContextTokens,
                             physicalRAM: MachineInfo.physicalRAM,
-                            metalMaxWorkingSet: MachineInfo.metalMaxWorkingSet))
+                            metalMaxWorkingSet: MachineInfo.metalMaxWorkingSet,
+                            // macmon rides along when the sampler runs (latest is nil otherwise,
+                            // and stop() clears it, so no stale values leak in after a disable).
+                            hwPowerW: hw?.allPower,
+                            hwCpuUtil: hw?.cpuScaledRatio,
+                            hwGpuUtil: hw?.gpuScaledRatio,
+                            hwCpuTempC: hw?.temp.cpuTempAvg,
+                            hwGpuTempC: hw?.temp.gpuTempAvg,
+                            hwGpuFreqMhz: hw?.gpuFreqMhz))
                     }
                 } else if self.phase == .starting {
                     let alive = self.adoptedPID.map { kill(Int32($0), 0) == 0 } ?? self.server.isRunning
@@ -1123,6 +1222,7 @@ final class AppModel: ObservableObject {
                 } else if self.phase == .ready {
                     self.phase = .exited("lost /ready; engine may be recovering or stopped")
                     let snap = await self.client.fetchStatus()
+                    guard stillValid() else { return }
                     self.status = snap
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)

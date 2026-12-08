@@ -141,19 +141,25 @@ nonisolated final class SSEReassembler {
     var usage: SessionRecord.Usage?
     private(set) var sawDone = false
     private(set) var sawUnknown = false
+    // Set when either stream hit the cap: the record then holds a prefix, not the whole reply.
+    private(set) var truncated = false
 
     // Generous bound on the reassembled text/reasoning so a runaway stream can't grow them
     // without limit; past it we stop appending (the record keeps the prefix it already has).
     private let cap: Int
     init(cap: Int = 8 * 1024 * 1024) { self.cap = cap }
 
+    // Empty deltas are common (engines send them between real chunks); they must not set the
+    // truncation flag once the cap is reached — nothing was dropped.
     private func appendText(_ s: String) {
-        guard text.count < cap else { return }
-        if text.count + s.count > cap { text += s.prefix(cap - text.count) } else { text += s }
+        if s.isEmpty { return }
+        guard text.count < cap else { truncated = true; return }
+        if text.count + s.count > cap { text += s.prefix(cap - text.count); truncated = true } else { text += s }
     }
     private func appendReasoning(_ s: String) {
-        guard reasoning.count < cap else { return }
-        if reasoning.count + s.count > cap { reasoning += s.prefix(cap - reasoning.count) } else { reasoning += s }
+        if s.isEmpty { return }
+        guard reasoning.count < cap else { truncated = true; return }
+        if reasoning.count + s.count > cap { reasoning += s.prefix(cap - reasoning.count); truncated = true } else { reasoning += s }
     }
 
     func feed(_ data: Data) {
@@ -233,9 +239,10 @@ nonisolated final class SSEReassembler {
     }
 
     func result() -> (text: String, reasoning: String, toolCalls: [SessionRecord.ToolCall],
-                      finish: String?, usage: SessionRecord.Usage?, sawUnknown: Bool, sawDone: Bool) {
+                      finish: String?, usage: SessionRecord.Usage?, sawUnknown: Bool, sawDone: Bool,
+                      truncated: Bool) {
         let calls = toolOrder.compactMap { toolCalls[$0] }
-        return (text, reasoning, calls, finishReason, usage, sawUnknown, sawDone)
+        return (text, reasoning, calls, finishReason, usage, sawUnknown, sawDone, truncated)
     }
 }
 
@@ -332,7 +339,10 @@ final class SessionProxy: @unchecked Sendable {
 
     let publicPort: Int
     private let internalPort: Int
-    private let listener: NWListener
+    private var listener: NWListener
+    // Kept for the sleep/wake rebuild: a failed NWListener cannot be restarted, only
+    // replaced, and the replacement must carry the same bind (requiredLocalEndpoint).
+    private let listenerParams: NWParameters
     private let queue = DispatchQueue(label: "splashgui.sessionproxy")
     private static let queueKey = DispatchSpecificKey<Bool>()
     private var flows: [ObjectIdentifier: Flow] = [:]
@@ -370,12 +380,12 @@ final class SessionProxy: @unchecked Sendable {
         params.requiredLocalEndpoint = NWEndpoint.hostPort(
             host: lanBind ? "0.0.0.0" : "127.0.0.1", port: port)
         params.allowLocalEndpointReuse = true
+        listenerParams = params
         listener = try NWListener(using: params)
     }
 
     func start() {
-        listener.newConnectionHandler = { [weak self] conn in self?.accept(conn) }
-        listener.start(queue: queue)
+        attachListener()
     }
 
     func stop() {
@@ -396,6 +406,70 @@ final class SessionProxy: @unchecked Sendable {
         stopped = true
         for f in flows.values { f.teardown() }
         flows.removeAll()
+    }
+
+    // Sleep/wake recovery. macOS can fail the listener across a sleep cycle (the interface
+    // goes away mid-suspend); with no handler here nothing ever noticed, and the public port
+    // stayed dead until an app restart while the engine behind it kept serving (known issue).
+    // The handler runs on the proxy queue (start(queue:) is the delegate queue), so these
+    // mutations need no hop. A failed listener is replaced, not resumed.
+    private var rebuildAttempts = 0
+
+    private func attachListener() {
+        listener.stateUpdateHandler = { [weak self] st in self?.listenerState(st) }
+        listener.newConnectionHandler = { [weak self] conn in self?.accept(conn) }
+        listener.start(queue: queue)
+    }
+
+    private func listenerState(_ st: NWListener.State) {
+        switch st {
+        case .ready:
+            rebuildAttempts = 0
+        case .failed(let err) where !stopped:
+            onNote?("- session logging: proxy listener failed (\(err.localizedDescription)); rebuilding :\(publicPort)")
+            scheduleRebuild()
+        default:
+            break   // .cancelled is our own stop(); .setup/.waiting are transient
+        }
+    }
+
+    // Test seam: reproduces what macOS does when it fails the listener across sleep — the
+    // listener dies (socket torn down, port released) and the state handler sees .failed.
+    // The real failure is intermittent, so the harness drives this branch directly instead
+    // of betting UAT on an OS coincidence.
+    func simulateListenerFailure(_ err: NWError) {
+        queue.async {
+            self.listener.cancel()
+            self.listenerState(.failed(err))
+        }
+    }
+
+    // Backoff ladder indexed by attempt (1-based); nil past the last rung = give up with
+    // a note instead of spinning forever. Pure so the harness can pin it.
+    nonisolated static func rebuildDelay(attempt: Int) -> Double? {
+        let ladder: [Double] = [1, 2, 5, 10, 30]
+        guard ladder.indices.contains(attempt - 1) else { return nil }
+        return ladder[attempt - 1]
+    }
+
+    private func scheduleRebuild() {
+        rebuildAttempts += 1
+        guard let delay = Self.rebuildDelay(attempt: rebuildAttempts) else {
+            onNote?("- session logging: proxy listener keeps failing; restart the app to restore :\(publicPort)")
+            return
+        }
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !self.stopped else { return }
+            do {
+                let fresh = try NWListener(using: self.listenerParams)
+                self.listener = fresh
+                self.attachListener()
+                self.onNote?("- session logging: proxy listener rebuilt on :\(self.publicPort)")
+            } catch {
+                self.onNote?("- session logging: proxy listener rebuild failed (\(error.localizedDescription))")
+                self.scheduleRebuild()
+            }
+        }
     }
 
     // Live policy change from the Logging tab; applies to requests that arrive after it.
@@ -505,6 +579,9 @@ extension SessionProxy {
 
         private static let headCap = 64 * 1024
         private static let bodyCap = 8 * 1024 * 1024
+        // How much of an oversized body the record keeps. Must stay well under
+        // SessionLog.tail's 2 MiB read window so the line is readable back.
+        private static let storedBodyPrefix = 1 * 1024 * 1024
 
         init(client: NWConnection, upstream: NWConnection, loopback: Bool,
              policyProvider: @escaping () -> SessionProxy.Policy, log: SessionLog, queue: DispatchQueue,
@@ -615,8 +692,26 @@ extension SessionProxy {
             reqDone = true
             guard var rec = record else { return }
             if bodyOverflow {
-                rec.error = "malformed"; rec.parsed = false
-                record = rec; return
+                // The request was fine — only the recording buffer hit its cap. Keep the
+                // collected prefix (marked) instead of discarding it, and label it as oversized
+                // rather than "malformed", with a note like the head-overflow path gives.
+                // The stored prefix is capped at 1 MiB, not bodyCap: SessionLog.tail reads
+                // only the final 2 MiB of the day file, so a single line bigger than that
+                // window would be invisible to the Logging tab (the window would start
+                // mid-line and the whole record would be dropped as a partial).
+                // Back off to the last whole UTF-8 character: a cut inside a multi-byte
+                // sequence would make String(data:) return nil and lose the whole prefix.
+                var keep = reqBody.prefix(Self.storedBodyPrefix)
+                while !keep.isEmpty, String(data: keep, encoding: .utf8) == nil { keep = keep.dropLast() }
+                rec.requestJSON = String(data: keep, encoding: .utf8)
+                // First-class marker, not just the error string: a future export reading
+                // requestJSON (the quant corpus wants whole prompts) needs a field to say
+                // "this body is a prefix", not a stringly-typed message to remember.
+                rec.requestTruncated = true
+                rec.error = "body over \(Self.bodyCap) bytes (truncated to \(Self.storedBodyPrefix / 1024) KiB)"
+                record = rec
+                onNote("logging: request body over \(Self.bodyCap) bytes - recorded truncated, traffic unaffected")
+                return
             }
             rec.requestJSON = String(data: reqBody, encoding: .utf8)
             let s = HTTPParse.summarizeRequest(reqBody)
@@ -734,6 +829,7 @@ extension SessionProxy {
                 rec.finishReason = r.finish
                 rec.usage = r.usage
                 if r.sawUnknown { rec.parsed = false }
+                if r.truncated { rec.responseTruncated = true }
             }
             if error != nil { rec.error = error }
             log.write(rec)

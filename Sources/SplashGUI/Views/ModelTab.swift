@@ -129,6 +129,14 @@ struct ModelTab: View {
                 .help("Thinking tokens for requests that set no budget of their own, e.g. 16384; when it runs out the thinking closes and the answer follows. Blank means no cap (the engine default). Restart to apply.")
             LabeledField("Thinking end text", $model.config.run.thinkingEndText, width: 220, prompt: "engine default")
                 .help("Text that ends thinking where the thinking budget runs out (serve --thinking-end-text), e.g. a sentence that turns to the answer, then </think> as its last token. Blank leaves the close the model's chat template writes. Restart to apply.")
+            if model.capabilityFlags.strictThinking {
+                Toggle("Finish thinking", isOn: $model.config.run.strictThinking)
+                    .help("Never let a reply end inside its opening thinking block (serve --strict-thinking): while the thinking is open, a stop token cannot end the output, so the answer always follows the reasoning. Off is the engine default. Restart to apply.")
+            }
+            if model.capabilityFlags.loops {
+                LabeledField("Loop adapter", $model.config.run.loopAdapter, width: 220, prompt: "owner/repo:folder")
+                    .help("A looped-Qwen4 adapter's folder (serve --loop-adapter), local or a Hub repository as OWNER/REPO:FOLDER. Example: sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2 runs the loop it names over this Qwen4-35B-A3B model, repeating its middle layers two or three times a token. Blank serves the model unlooped. Restart to apply.")
+            }
             if model.memoryKnobs.ple {
                 LabeledField("PLE memory", $model.config.run.pleMemory, width: 120)
                     .help("RAM held for the PLE n-gram table of a Qwen3.8-Flash-Next GGUF, e.g. 2G; the rest streams from the SSD. Blank leaves it to the engine, which streams when RAM cannot hold the whole table. Restart to apply.")
@@ -307,16 +315,11 @@ struct ModelTab: View {
     }
 
     // One line about a local entry's files: "local · <path> · <size>", or what is wrong.
+    // The (path, mmproj)-keyed cache with a TTL lives in Core (LocalStatusCache) so AppModel
+    // can clear it when a download finishes and the harness can test expiry; the sheet's own
+    // @State statusKey caching (refreshStatus) sits on top of this.
     static func localStatus(_ local: SavedModel) -> (ok: Bool, text: String) {
-        guard FileManager.default.fileExists(atPath: local.path) else {
-            return (false, "local file not found: \(local.path)")
-        }
-        guard MachineInfo.localLooksLikeModel(path: local.path) else {
-            return (false, "not a GGUF file or model directory: \(local.path)")
-        }
-        var text = "local · \(local.path) · \(MachineInfo.gb(MachineInfo.localWeightsSize(path: local.path)))"
-        if !local.mmproj.isEmpty { text += " · + projector" }
-        return (true, text)
+        LocalStatusCache.status(local)
     }
 
     // The KV picker follows the same rule: Auto's pick while Auto is on, the typed value below.

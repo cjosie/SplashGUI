@@ -8,11 +8,17 @@ nonisolated struct JSONLStore {
 
     init(dir: URL) { self.dir = dir }
 
-    static func dayFileName(_ date: Date) -> String {
+    // The bare YYYY-MM-DD key day files are named and compared by. Comparisons must use the
+    // key, never the file name: "2026-12-07" < "2026-12-07.jsonl" is TRUE (a prefix sorts
+    // before its extension), which silently drops every same-day-or-earlier file from a
+    // range query.
+    static func dayKey(_ date: Date) -> String {
         let c = Calendar(identifier: .gregorian)
         let d = c.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d.jsonl", d.year ?? 1970, d.month ?? 1, d.day ?? 1)
+        return String(format: "%04d-%02d-%02d", d.year ?? 1970, d.month ?? 1, d.day ?? 1)
     }
+
+    static func dayFileName(_ date: Date) -> String { dayKey(date) + ".jsonl" }
 
     // One JSON object per line; the caller owns the line's shape.
     func appendLine(_ line: String, ts: Date) throws {
@@ -33,7 +39,7 @@ nonisolated struct JSONLStore {
     static func purge(dir: URL, retentionDays: Int, now: Date = Date()) -> [String] {
         guard retentionDays > 0,
               let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
-        let cutoffDay = dayFileName(Calendar(identifier: .gregorian)
+        let cutoffDay = dayKey(Calendar(identifier: .gregorian)
             .date(byAdding: .day, value: -retentionDays, to: now) ?? now)
         var removed: [String] = []
         for n in names where n.hasSuffix(".jsonl") {
@@ -63,5 +69,27 @@ nonisolated struct JSONLStore {
             }
         }
         return (today, totalBytes, names.count)
+    }
+
+    // Every line of every day-file overlapping [from, to] (nil bound = unbounded), oldest
+    // file first, lines in file order. The day-file NAME pre-filters the read (YYYY-MM-DD
+    // sorts lexicographically); callers apply the exact timestamp filter after decoding.
+    // Export-only: user-initiated, and retention already bounds what is on disk.
+    func lines(from: Date?, to: Date?) -> [String] {
+        let fm = FileManager.default
+        guard let names = (try? fm.contentsOfDirectory(atPath: dir.path))?
+                .filter({ $0.hasSuffix(".jsonl") }).sorted() else { return [] }
+        let fromDay = from.map(Self.dayKey)
+        let toDay = to.map(Self.dayKey)
+        var out: [String] = []
+        for n in names {
+            let day = String(n.dropLast(".jsonl".count))
+            if let f = fromDay, day < f { continue }
+            if let t = toDay, day > t { continue }
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(n)),
+                  let text = String(data: data, encoding: .utf8) else { continue }
+            out += text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        }
+        return out
     }
 }

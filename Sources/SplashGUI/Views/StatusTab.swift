@@ -170,16 +170,19 @@ struct StatusTab: View {
                         HStack(spacing: 4) {
                             Circle().fill(accountColor(a.name)).frame(width: 7, height: 7)
                             Text("\(accountLabel(a.name)) \(MachineInfo.gb(a.currentBytes))")
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
                     }
                     HStack(spacing: 4) {
                         Circle().fill(Color.secondary.opacity(0.25)).frame(width: 7, height: 7)
                         Text("headroom \(MachineInfo.gb(headroom))")
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Text("limit \(MachineInfo.gb(limit))")
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
                 .font(.caption)

@@ -87,6 +87,8 @@ struct EngineTab: View {
                 .help("SSD cache for KV pages and GDN states, e.g. 16G; 0 turns it off. With Auto on, the engine sizes it: a quarter of the volume's free space, up to 32G. A 64K context costs 2.0 GiB of pages here plus a 152 MiB state. The cache does not raise the context limit. Free disk on this volume: \(MachineInfo.gb(MachineInfo.freeDisk)).")
             LabeledField("Daily write limit", $model.config.run.maxCacheDiskWrites, width: 120, prompt: "e.g. 100G")
                 .help("The most the SSD cache writes in a day, e.g. 200G (serve --max-cache-disk-writes); once it is spent the cache keeps to memory until it refills. Blank leaves the engine default of no limit. Needs the cache on (size above 0). Restart to apply.")
+            LabeledField("Cache history spacing", $model.config.run.cacheHistorySpacing, width: 120, prompt: "e.g. 8K")
+                .help("How far apart the SSD cache writes the points of a conversation's earlier turns once it goes on (serve --cache-history-spacing): a turn regenerated or edited there recomputes from the nearest one, so a smaller spacing recomputes less and writes more. A token count with an optional K or M suffix, from 4K up to 1M. Blank leaves the engine default (8K). Needs the cache on (size above 0). Restart to apply.")
             Toggle("Keep SSD cache across restarts", isOn: $model.config.run.persistentCache)
                 .help("Write the SSD tier to disk instead of a temporary directory, so a project you come back to restores its prefix rather than prefilling it again. Needs a cache size above 0.")
             // Cache folder + a picker, so a path never has to be typed. The field fills the row's

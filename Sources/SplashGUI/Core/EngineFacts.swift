@@ -6,8 +6,10 @@ import Foundation
 // it is called. We resolve a model to its engine family — the installed assembly's recorded family,
 // else the catalog row's curated family — and map that family through `splash families`.
 //
-// All callers run on the main actor (the Model tab, the launch path in AppModel); the families map is
-// cached per engine version because shelling the engine on every view render would be wasteful.
+// Callers are the main actor (the Model tab, the launch path in AppModel) plus one detached
+// warm-up at launch (AppModel init), so the families map — cached per engine version because
+// shelling the engine on every view render would be wasteful — is lock-guarded: a plain
+// static var written from two threads at once can crash the app.
 enum EngineFacts {
     // `state` = recurrent_state: the model has GDN state, which --state-format and
     // --cached-states act on (serve_options.py needs=).
@@ -24,15 +26,23 @@ enum EngineFacts {
             .appendingPathComponent("Splash/models", isDirectory: true)
     }
 
+    private static let familiesLock = NSLock()
     private static var familiesCache: (key: String, facts: [String: Knobs])?
 
     // family -> knobs, from `splash families` on the resolved engine. Cached per engine version;
     // empty when no engine is installed to shell, in which case callers fall back to the catalog.
+    // The shell-out (up to 10 s) runs outside the lock: two threads may compute at once, which
+    // is harmless — same engine version, same facts, last write wins.
     static func families() -> [String: Knobs] {
         let key = EngineInstaller.currentReleaseVersion() ?? "?"
-        if let familiesCache, familiesCache.key == key { return familiesCache.facts }
+        familiesLock.lock()
+        let cached = familiesCache
+        familiesLock.unlock()
+        if let cached, cached.key == key { return cached.facts }
         let facts = loadFamilies()
-        familiesCache = (key, facts)
+        familiesLock.lock()
+        if familiesCache?.key != key { familiesCache = (key, facts) }
+        familiesLock.unlock()
         return facts
     }
 

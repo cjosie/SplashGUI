@@ -120,6 +120,7 @@ struct StockImport {
                 }
             case "--max-cache-disk-writes": out.run.maxCacheDiskWrites = value; changes.append("daily write limit → \(value)")
             case "--cache-dir": out.run.cacheDir = value; changes.append("cache folder → \(value)")
+            case "--cache-history-spacing": out.run.cacheHistorySpacing = value; changes.append("cache history spacing → \(value)")
             // Schema-10 flags: stock's Server screen offers all of these, so a stock value that
             // landed here must import rather than sit in the "Not imported" list. The five
             // model-shape ones land on the live run fields and ride the imported model's
@@ -134,6 +135,11 @@ struct StockImport {
                 out.run.activations = value; changes.append("activations → \(value)")
             case "--thinking-end-text":
                 out.run.thinkingEndText = value; changes.append("thinking end text → \(value)")
+            // Schema-11 flags (engine 1.7.8), model-shape like the ones above.
+            case "--strict-thinking" where value == "true":
+                out.run.strictThinking = true; changes.append("finish thinking")
+            case "--loop-adapter":
+                out.run.loopAdapter = value; changes.append("loop adapter → \(value)")
             case "--sampling-default":
                 for item in listItems(value) where !out.run.samplingDefaults.contains(item) {
                     out.run.samplingDefaults.append(item); changes.append("serve sampling default → \(item)")
@@ -208,6 +214,8 @@ struct StockImport {
             || out.run.cachedStates != base.run.cachedStates
             || out.run.activations != base.run.activations
             || out.run.thinkingEndText != base.run.thinkingEndText
+            || out.run.strictThinking != base.run.strictThinking
+            || out.run.loopAdapter != base.run.loopAdapter
             || out.sampling.reasoningEffort != base.sampling.reasoningEffort
         if !out.run.modelID.isEmpty, profileTouched {
             out.modelProfiles[out.run.modelID] = ModelProfile.snapshot(of: out)

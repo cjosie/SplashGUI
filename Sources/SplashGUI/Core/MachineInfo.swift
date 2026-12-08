@@ -73,9 +73,23 @@ enum MachineInfo {
     // symlinking into it. Measured with directorySize, whose dedupe by resolved path is essential
     // here — blobs are shared across snapshot links, so a naive walk counted 100.8 GB for a
     // 57.9 GB cache. Costs ~18 ms over 540 blobs, so callers should not do it per frame.
-    static var hfHubDir: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/huggingface/hub")
+    // The hub cache root, following the same precedence the engine's huggingface_hub does:
+    // HF_HUB_CACHE if set, else HF_HOME/hub, else ~/.cache/huggingface/hub. The engine inherits
+    // the app's environment, so a Mac with either override set has its weights somewhere else —
+    // measuring or hinting at the default path would report the wrong tree.
+    static var hfHubRoot: URL {
+        // expanduser: huggingface_hub expands ~ in these variables; a literal "~/x" would
+        // otherwise be measured relative to the app's cwd.
+        if let direct = ProcessInfo.processInfo.environment["HF_HUB_CACHE"], !direct.isEmpty {
+            return URL(fileURLWithPath: (direct as NSString).expandingTildeInPath)
+        }
+        if let home = ProcessInfo.processInfo.environment["HF_HOME"], !home.isEmpty {
+            return URL(fileURLWithPath: (home as NSString).expandingTildeInPath).appendingPathComponent("hub")
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/huggingface/hub")
     }
+
+    static var hfHubDir: URL { hfHubRoot }
 
     static func hfCacheBytes() -> Int? { directorySize(hfHubDir) }
 
@@ -166,8 +180,7 @@ enum MachineInfo {
         let owner = String(modelID[..<slash])
         let repo = String(modelID[modelID.index(after: slash)...]).split(separator: ":").first ?? ""
         guard !owner.isEmpty, !repo.isEmpty else { return nil }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".cache/huggingface/hub/models--\(owner)--\(repo)")
+        return hfHubRoot.appendingPathComponent("models--\(owner)--\(repo)")
     }
 
     static func weightsDir(for modelID: String) -> URL? {
@@ -200,7 +213,7 @@ enum MachineInfo {
         guard installed != expected else { return nil }
         return "\(modelID): the installed \(target) does not match the catalog hash. On disk "
             + "\(installed), expected \(expected). The cached download changed or is corrupt; delete "
-            + "~/.cache/huggingface/hub/models--\(entry.owner)--\(entry.hfRepo) and start again to re-pull it."
+            + "\(hfHubRoot.appendingPathComponent("models--\(entry.owner)--\(entry.hfRepo)").path) and start again to re-pull it."
     }
 
     // The "GGUF" magic at the head of a file.
@@ -225,7 +238,8 @@ enum MachineInfo {
     }
 
     // Bytes a local entry loads: the GGUF file (every part of a split GGUF lies beside it) or
-    // the model files at a directory's root. Stat sizes only, so no cache is needed.
+    // the model files at a directory's root. Stat sizes only; callers cache the result
+    // (LocalStatusCache keys on path+mmproj), so the walk never runs per frame.
     static func localWeightsSize(path: String) -> Int? {
         let fm = FileManager.default
         var isDir: ObjCBool = false
@@ -326,7 +340,7 @@ enum MachineInfo {
         guard let bytes else { return "–" }
         if bytes >= 1_000_000_000 { return String(format: "%.1f GB", Double(bytes) / 1e9) }
         if bytes >= 1_000_000 { return String(format: "%.1f MB", Double(bytes) / 1e6) }
-        if bytes >= 1_000 { return "\(bytes / 1000) KB" }
+        if bytes >= 1_000 { return String(format: "%.1f KB", Double(bytes) / 1e3) }
         return "\(bytes) B"
     }
 
@@ -334,6 +348,39 @@ enum MachineInfo {
     // loopback while none is leased), loopback otherwise.
     static func effectiveHost(lanEnabled: Bool) -> String {
         lanEnabled ? (lanIPv4Address ?? "127.0.0.1") : "127.0.0.1"
+    }
+}
+
+// One line about a local entry's files: "local · <path> · <size>", or what is wrong.
+// Cached per (path, mmproj) with a TTL: the Model tab's status row runs at 1 Hz while the tab
+// is visible, and the walk is an uncached FS walk (contentsOfDirectory + per-file stat).
+// The TTL keeps a cached "not found" or size from outliving the file it describes (delete,
+// move, or re-download at the same path); AppModel clears the cache when a download finishes.
+// Lives in Core (not the View) so AppModel can invalidate it and the harness can test expiry.
+enum LocalStatusCache {
+    private static var cache: [String: (result: (ok: Bool, text: String), at: Date)] = [:]
+    static var ttl: TimeInterval = 5
+
+    static func status(_ local: SavedModel) -> (ok: Bool, text: String) {
+        let key = local.path + "\u{1}" + local.mmproj
+        if let hit = cache[key], Date().timeIntervalSince(hit.at) < ttl { return hit.result }
+        let result = compute(local)
+        cache[key] = (result, Date())
+        return result
+    }
+
+    static func invalidate() { cache = [:] }
+
+    private static func compute(_ local: SavedModel) -> (ok: Bool, text: String) {
+        guard FileManager.default.fileExists(atPath: local.path) else {
+            return (false, "local file not found: \(local.path)")
+        }
+        guard MachineInfo.localLooksLikeModel(path: local.path) else {
+            return (false, "not a GGUF file or model directory: \(local.path)")
+        }
+        var text = "local · \(local.path) · \(MachineInfo.gb(MachineInfo.localWeightsSize(path: local.path)))"
+        if !local.mmproj.isEmpty { text += " · + projector" }
+        return (true, text)
     }
 }
 

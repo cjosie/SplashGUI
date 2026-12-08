@@ -93,16 +93,19 @@ struct RootView: View {
                 // exactly.
                 .navigationSplitViewColumnWidth(min: 140, ideal: 140, max: 140)
             } detail: {
-                Group {
-                    switch section {
-                    case .engine: EngineTab()
-                    case .model: ModelTab()
-                    case .serve: ServeTab()
-                    case .status: StatusTab()
-                    case .logging: LoggingTab()
+                VStack(spacing: 0) {
+                    configErrorBanner
+                    Group {
+                        switch section {
+                        case .engine: EngineTab()
+                        case .model: ModelTab()
+                        case .serve: ServeTab()
+                        case .status: StatusTab()
+                        case .logging: LoggingTab()
+                        }
                     }
+                    .safeAreaInset(edge: .bottom) { phaseFooter }
                 }
-                .safeAreaInset(edge: .bottom) { phaseFooter }
             }
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -147,6 +150,23 @@ struct RootView: View {
                  ? "adopted from the Homebrew install"
                  : "downloaded and managed by the app")
               + ", at " + EngineInstaller.currentLink.path + ".")
+    }
+
+    // A corrupt config (quarantined at load) or a save that keeps failing is surfaced here:
+    // both are published on AppModel but nothing read them, so the quarantine message — and
+    // any save failure — was invisible. The load error wins when both are set: a hand-edit
+    // just moved aside is the session's most important config news.
+    @ViewBuilder
+    private var configErrorBanner: some View {
+        if let err = model.configLoadError ?? model.configSaveError {
+            Label(err, systemImage: "exclamationmark.triangle.fill")
+                .font(.callout)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(.red.opacity(0.9))
+        }
     }
 
     // The engine's identity lives on this bar, not in a status card: the version reads at a

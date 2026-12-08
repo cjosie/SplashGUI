@@ -68,9 +68,21 @@ struct RunConfig: Codable, Equatable {
     // e.g. a sentence turning to the answer then </think>. "" = the chat template's own close.
     // Pairs with thinkingTokenBudget, so it rides the profile.
     var thinkingEndText: String = ""
+    // Never end a reply inside its opening thinking block (serve --strict-thinking, engine
+    // 1.7.8): while a request's thinking is open, a stop token cannot end the output. Off is
+    // the engine default. A thinking-request guard like thinkingTokenBudget, so it rides the
+    // profile; the Model tab shows it only where the model's chat format switches reasoning by
+    // prompt (the engine's families command does not report that fact — see capabilityFlags).
+    var strictThinking: Bool = false
+    // A looped-Qwen4 adapter's folder (serve --loop-adapter, engine 1.7.8): local, or a Hub
+    // repository as OWNER/REPO:FOLDER, running its named loop over a Qwen4-35B-A3B target.
+    // Blank is none (the engine default). Model-specific like the rest of the profile, and the
+    // launch path clears it for a model whose family does not run loops.
+    var loopAdapter: String = ""
     // Engine-wide network and cache options (GLOBAL, not per-model — the opposite of the memory
     // knobs above). They describe the server, not a model, so they stay in RunConfig and never
-    // ride into a ModelProfile. Each surfaces a 1.7.4 serve flag the app did not pass before.
+    // ride into a ModelProfile. Each surfaces a serve flag the app did not pass before; the
+    // set grew with the engine (last addition: --cache-history-spacing in 1.7.6).
     // Extra HTTP Host names to accept (repeatable --allowed-host), beyond the LAN address the
     // app auto-adds when Serve on LAN is on. Fixes the Docker case: add host.docker.internal so a
     // container can reach the endpoint by that name. Empty entries are dropped at launch.
@@ -90,7 +102,13 @@ struct RunConfig: Codable, Equatable {
     // (~/Library/Caches/Splash/prefix-cache). The engine refuses it without persistence, so
     // buildArguments passes it only when persistentCache is on.
     var cacheDir: String = ""
-    // ── Schema 10: the full-exposure pass. Every remaining 1.7.4 serve option, split by the
+    // How far apart the SSD cache writes the points of a conversation's earlier turns once it
+    // goes on (serve --cache-history-spacing), e.g. 8K or 16K tokens. Blank leaves the engine
+    // default (8K). The engine refuses a non-default spacing with the tier off, so
+    // buildArguments passes it only when a cache quota is in effect.
+    var cacheHistorySpacing: String = ""
+    // ── Schema 10: the full-exposure pass. Every remaining serve option as of engine 1.7.4,
+    // split by the
     // (b)/(c) ownership rule: what describes a model rides the profile (weights, stateFormat,
     // cachedStates, activations, thinkingEndText — below with the other per-model fields); what
     // describes the server stays here.
@@ -146,11 +164,12 @@ struct RunConfig: Codable, Equatable {
         case languageOnly, decodeShare, showWebUI, lanAccess, defaultReasoningEffort
         case idleRelease, persistentCache, offline, thinkingTokenBudget, verifyRowsAll
         case servedModelName, announceServedName, pleMemory, expertMemory, sparseKvMemory
-        case allowedHosts, allowedOrigins, apiKey, maxCacheDiskWrites, cacheDir
+        case allowedHosts, allowedOrigins, apiKey, maxCacheDiskWrites, cacheDir, cacheHistorySpacing
         case samplingDefaults, reasoningEffortOverride, chatTemplateFile
         case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout
         case queueSize, maxConcurrentRequests, disableANE, recalibrateANE, allowIdleSleep
         case weights, stateFormat, cachedStates, activations, thinkingEndText
+        case strictThinking, loopAdapter
         case schemaVersion
     }
 
@@ -187,6 +206,8 @@ struct RunConfig: Codable, Equatable {
         maxCacheDiskWrites = try c.decodeIfPresent(String.self, forKey: .maxCacheDiskWrites)
             ?? d.maxCacheDiskWrites
         cacheDir = try c.decodeIfPresent(String.self, forKey: .cacheDir) ?? d.cacheDir
+        cacheHistorySpacing = try c.decodeIfPresent(String.self, forKey: .cacheHistorySpacing)
+            ?? d.cacheHistorySpacing
         samplingDefaults = try c.decodeIfPresent([String].self, forKey: .samplingDefaults) ?? d.samplingDefaults
         reasoningEffortOverride = try c.decodeIfPresent(String.self, forKey: .reasoningEffortOverride)
             ?? d.reasoningEffortOverride
@@ -206,6 +227,8 @@ struct RunConfig: Codable, Equatable {
         cachedStates = try c.decodeIfPresent(String.self, forKey: .cachedStates) ?? d.cachedStates
         activations = try c.decodeIfPresent(String.self, forKey: .activations) ?? d.activations
         thinkingEndText = try c.decodeIfPresent(String.self, forKey: .thinkingEndText) ?? d.thinkingEndText
+        strictThinking = try c.decodeIfPresent(Bool.self, forKey: .strictThinking) ?? d.strictThinking
+        loopAdapter = try c.decodeIfPresent(String.self, forKey: .loopAdapter) ?? d.loopAdapter
         // No `?? d.schemaVersion` on purpose: an absent key stays nil (pre-versioning), which
         // is what lets the migration ladder's `?? 1` guards fire for keyless configs.
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion)
@@ -249,17 +272,22 @@ struct RunConfig: Codable, Equatable {
     // sees them for a model that cannot use them. The saved config keeps the typed values.
     // The schema-10 state precisions join the clear: without a recurrent state the engine's own
     // defaults are what a model runs, so the fields reset to those rather than ride as no-ops.
+    // Schema 11 joins too: the two engine-1.7.8 options each act on one family fact, so a stale
+    // value must not ride to a model whose family lacks it.
     mutating func clearingUnsupportedMemoryKnobs(forModelID id: String) {
         let k = CatalogModel.memoryKnobs(forID: id)
         if !k.ple { pleMemory = "" }
         if !k.expert { expertMemory = "" }
         if !k.sparseKv { sparseKvMemory = "" }
         if !k.state { stateFormat = "fp32"; cachedStates = "int8" }
+        let caps = CatalogModel.capabilityFlags(forModelID: id)
+        if !caps.strictThinking { strictThinking = false }
+        if !caps.loops { loopAdapter = "" }
     }
 }
 
 // The app's shipped starting point: the thinking-mode sampling every model in the catalog's card
-// recommends (both cards publish 1.0 / 0.95 / 20 / min_p 0 / presence 0, and the GGUFs carry it
+// recommends (the catalog's cards publish 1.0 / 0.95 / 20 / min_p 0 / presence 0, and the GGUFs carry it
 // as general.sampling.*). These values reach Splash through the client configs the Provider
 // tab writes — the app itself sends no requests.
 struct SamplingDefaults: Codable, Equatable {
@@ -276,7 +304,7 @@ struct SamplingDefaults: Codable, Equatable {
 
     init() {}
 
-    // The model card's thinking-mode set (both cards publish the same defaults).
+    // The model card's thinking-mode set (the catalog's cards publish the same defaults).
     mutating func applyCard(_ e: CatalogModel) {
         temperature = e.cardTemperature
         topP = e.cardTopP
@@ -340,6 +368,9 @@ struct ModelProfile: Codable, Equatable {
     var cachedStates: String = "int8"
     var activations: String = ""
     var thinkingEndText: String = ""
+    // Schema 11 (engine 1.7.8): the finish-thinking guard and the loop adapter — see RunConfig.
+    var strictThinking: Bool = false
+    var loopAdapter: String = ""
 
     // Tolerant decoder (the Codable trap): profiles saved before `auto` existed must decode
     // with it at its default, not throw — a nested failure drops the whole config to factory.
@@ -351,7 +382,8 @@ struct ModelProfile: Codable, Equatable {
          pleMemory: String, expertMemory: String, sparseKvMemory: String,
          thinkingTokenBudget: String, verifyRowsAll: Bool,
          weights: String, stateFormat: String, cachedStates: String,
-         activations: String, thinkingEndText: String) {
+         activations: String, thinkingEndText: String,
+         strictThinking: Bool, loopAdapter: String) {
         self.sampling = sampling
         self.auto = auto
         self.maxContext = maxContext
@@ -370,6 +402,8 @@ struct ModelProfile: Codable, Equatable {
         self.cachedStates = cachedStates
         self.activations = activations
         self.thinkingEndText = thinkingEndText
+        self.strictThinking = strictThinking
+        self.loopAdapter = loopAdapter
     }
 
     enum CodingKeys: String, CodingKey {
@@ -377,6 +411,7 @@ struct ModelProfile: Codable, Equatable {
         case servedModelName, announceServedName
         case pleMemory, expertMemory, sparseKvMemory, thinkingTokenBudget, verifyRowsAll
         case weights, stateFormat, cachedStates, activations, thinkingEndText
+        case strictThinking, loopAdapter
     }
 
     init(from decoder: Decoder) throws {
@@ -400,6 +435,8 @@ struct ModelProfile: Codable, Equatable {
         cachedStates = try c.decodeIfPresent(String.self, forKey: .cachedStates) ?? d.cachedStates
         activations = try c.decodeIfPresent(String.self, forKey: .activations) ?? d.activations
         thinkingEndText = try c.decodeIfPresent(String.self, forKey: .thinkingEndText) ?? d.thinkingEndText
+        strictThinking = try c.decodeIfPresent(Bool.self, forKey: .strictThinking) ?? d.strictThinking
+        loopAdapter = try c.decodeIfPresent(String.self, forKey: .loopAdapter) ?? d.loopAdapter
     }
 
     // Snapshot of the live settings, for archiving the model you are switching away from.
@@ -419,7 +456,9 @@ struct ModelProfile: Codable, Equatable {
                      stateFormat: config.run.stateFormat,
                      cachedStates: config.run.cachedStates,
                      activations: config.run.activations,
-                     thinkingEndText: config.run.thinkingEndText)
+                     thinkingEndText: config.run.thinkingEndText,
+                     strictThinking: config.run.strictThinking,
+                     loopAdapter: config.run.loopAdapter)
     }
 }
 
@@ -673,6 +712,8 @@ struct AppConfig: Codable, Equatable {
         run.cachedStates = profile.cachedStates
         run.activations = profile.activations
         run.thinkingEndText = profile.thinkingEndText
+        run.strictThinking = profile.strictThinking
+        run.loopAdapter = profile.loopAdapter
         run.defaultReasoningEffort = profile.sampling.reasoningEffort
     }
 }
@@ -745,7 +786,33 @@ struct CatalogModel: Identifiable, Equatable {
     // for a model that lacks them, so a wrong knob degrades quietly until the model is installed
     // and its family is known. No engine installed: catalog rows fall back to their curated facts
     // (harness-asserted equal to the engine's), and an unknown typed ID still shows all knobs.
+    // Cached per model ID on the engine-version key (same pattern as EngineFacts.families):
+    // ModelTab's body reads memoryKnobs four times per render, and each call would otherwise
+    // re-read the model's model.json from disk. The engine-version key is not the whole story:
+    // a model's install state changes without the version changing — a download that just
+    // finished makes installedFamily resolve for it — so AppModel clears the cache at download
+    // completion (invalidateKnobsCache). The harness resets nothing (fresh process per run).
+    // Internal (not private) so the harness can assert on the entries.
+    static var knobsCache: (key: String, values: [String: (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool)])?
+
+    // Schema-11 capability facts, resolved and cached like the knobs above (same invalidation):
+    // ModelTab's body reads them per render, and each call would otherwise re-read model.json.
+    static var capsCache: (key: String, values: [String: (strictThinking: Bool, loops: Bool)])?
+
+    static func invalidateKnobsCache() { knobsCache = nil; capsCache = nil }
+
     static func memoryKnobs(forID id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool) {
+        let key = EngineInstaller.currentReleaseVersion() ?? "?"
+        var cached = knobsCache
+        if cached?.key != key { cached = (key, [:]) }
+        if let hit = cached?.values[id] { return hit }
+        let result = computeMemoryKnobs(forID: id)
+        cached?.values[id] = result
+        knobsCache = cached
+        return result
+    }
+
+    private static func computeMemoryKnobs(forID id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool) {
         let facts = EngineFacts.families()
         if let family = EngineFacts.installedFamily(forModelID: id), let knobs = facts[family] {
             return knobs
@@ -755,6 +822,41 @@ struct CatalogModel: Identifiable, Equatable {
                                        e.supportsSparseKvMemory, e.supportsRecurrentState)
         }
         return (true, true, true, true)
+    }
+
+    // The two engine-1.7.8 options' family facts, which the engine's families command does not
+    // report (they live in install/families.py, curated here at the 1.7.8 pin): prompt_switches_
+    // reasoning belongs to the QWEN chat format — all five Qwen families; Flint and Inkling-2-Mini
+    // reason another way — and loops is Qwen4-35B-A3B's alone. Resolution mirrors
+    // computeMemoryKnobs: the installed model's recorded family, else the catalog row's family;
+    // a typed ID not yet on disk gets both, since the flags are inert where the fact is missing
+    // and the launch path clears what the model lacks anyway.
+    static let reasoningSwitchFamilies: Set<String> = ["Qwen3.8-27B", "Qwen3.6-35B-A3B",
+                                                       "Qwen3.5-122B-A10B", "Qwen3.8-Flash-Next",
+                                                       "Qwen4-35B-A3B"]
+    static let loopingFamilies: Set<String> = ["Qwen4-35B-A3B"]
+
+    static func capabilityFlags(forModelID id: String) -> (strictThinking: Bool, loops: Bool) {
+        let key = EngineInstaller.currentReleaseVersion() ?? "?"
+        var cached = capsCache
+        if cached?.key != key { cached = (key, [:]) }
+        if let hit = cached?.values[id] { return hit }
+        let result = computeCapabilityFlags(forModelID: id)
+        cached?.values[id] = result
+        capsCache = cached
+        return result
+    }
+
+    private static func computeCapabilityFlags(forModelID id: String) -> (strictThinking: Bool, loops: Bool) {
+        let family: String
+        if let installed = EngineFacts.installedFamily(forModelID: id) {
+            family = installed
+        } else if let e = catalog.first(where: { $0.id == id }) {
+            family = e.family
+        } else {
+            return (true, true)
+        }
+        return (reasoningSwitchFamilies.contains(family), loopingFamilies.contains(family))
     }
 
     // Every level Splash's API accepts. A model's supportedEfforts filters this list.
@@ -794,7 +896,7 @@ struct CatalogModel: Identifiable, Equatable {
     }
 
     // The catalog IS Splash's own suggested list (install/suggested-models.tsv as shipped by
-    // engine 1.7.4): same order (best first), same facts. The note line carries the tsv's
+    // engine 1.7.8): same order (best first), same facts. The note line carries the tsv's
     // MEMORY / SIZE / ABOUT columns verbatim in meaning — SIZE is the vendor's download figure
     // including the vision projector and DFlash2 draft (the auto-profile's weight basis), and
     // MEMORY feeds fitsThisMac directly, so note and the too-large warning agree by
@@ -804,6 +906,16 @@ struct CatalogModel: Identifiable, Equatable {
     // everything else is unpinned, and the free-form Custom slot (see README "Confirmed
     // models") covers the rest.
     static let catalog: [CatalogModel] = [
+        CatalogModel(id: "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", label: "Qwen4-35B-A3B Q4_K_M",
+                     note: "for 24 GB Macs · 37 GB download · Newest, 1M-token context",
+                     approxBytes: 37_000_000_000, memoryGB: 24,
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
+                     supportsRecurrentState: true, family: "Qwen4-35B-A3B"),
+        CatalogModel(id: "mlx-community/Qwen4-35B-A3B-4bit", label: "Qwen4-35B-A3B MLX 4-bit",
+                     note: "for 24 GB Macs · 33 GB download · Newest, 1M-token context",
+                     approxBytes: 33_000_000_000, memoryGB: 24,
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
+                     supportsRecurrentState: true, family: "Qwen4-35B-A3B"),
         CatalogModel(id: "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M", label: "Qwen3.6-35B-A3B Q4_K_M",
                      note: "for 36 GB Macs · 24 GB download · Fast all-rounder",
                      approxBytes: 24_000_000_000, memoryGB: 36, supportsExpertMemory: true,
@@ -873,6 +985,10 @@ struct CatalogModel: Identifiable, Equatable {
                      note: "for 128 GB Macs · 71 GB download · Largest model",
                      approxBytes: 71_000_000_000, memoryGB: 128, supportsExpertMemory: true,
                      supportsRecurrentState: true, family: "Qwen3.5-122B-A10B"),
+        CatalogModel(id: "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0", label: "Bonsai 2.5 27B (PQ2_0)",
+                     note: "for 24 GB Macs · 12 GB download · Agentic, smallest download",
+                     approxBytes: 12_000_000_000, memoryGB: 24,
+                     supportsRecurrentState: true),
         CatalogModel(id: "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0", label: "Bonsai 2 27B (PQ2_0)",
                      note: "for 24 GB Macs · 12 GB download · Smallest download",
                      approxBytes: 12_000_000_000, memoryGB: 24, revision: "b072e1d3b35a0a630cece372c2127528e0994386",
@@ -910,12 +1026,17 @@ final class ConfigStore {
     // The last save's failure, if any: set when encode or write throws, cleared by a
     // successful save. AppModel surfaces it — saves used to swallow failures with try?.
     private(set) var lastSaveError: String?
+    // The last load's failure, if any: set when a config file exists but won't decode. AppModel
+    // surfaces it, so a corrupt hand-edit is visible instead of being silently replaced.
+    private(set) var lastLoadError: String?
+    // Set when a corrupt config could NOT be moved aside: saving is blocked for the session so
+    // the debounced save cannot overwrite the only copy of the file — the exact bug the
+    // quarantine exists to prevent.
+    private(set) var saveBlocked = false
 
-    private let dir: URL
     private let fileURL: URL
 
     init(dir: URL = AppPaths.dataDir) {
-        self.dir = dir
         fileURL = dir.appendingPathComponent("config.json")
     }
 
@@ -924,10 +1045,34 @@ final class ConfigStore {
             return AppConfig()
         }
         guard var cfg = try? JSONDecoder().decode(AppConfig.self, from: data) else {
+            // A config that won't decode must NOT be silently replaced by factory defaults: the
+            // next debounced save would then overwrite the only copy of a hand-edited file. Move
+            // the bad file aside so the owner can recover it, and surface the failure.
+            let corruptURL = fileURL.deletingLastPathComponent()
+                .appendingPathComponent("config.json.corrupt-\(Self.corruptStamp())")
+            do {
+                try FileManager.default.moveItem(at: fileURL, to: corruptURL)
+                lastLoadError = "config.json could not be decoded; moved aside as \(corruptURL.lastPathComponent)"
+            } catch {
+                // The quarantine failed: report that honestly and block saving for the session,
+                // or the next debounced save would overwrite the only copy — the exact bug the
+                // quarantine exists to prevent.
+                lastLoadError = "config.json could not be decoded, and moving it aside failed "
+                    + "(\(error.localizedDescription)). Saving is disabled this session so the file is not overwritten."
+                saveBlocked = true
+            }
             return AppConfig()
         }
         Self.migrate(&cfg)
         return cfg
+    }
+
+    // Filename-safe stamp for quarantined configs: no colons, sortable, unique to the second.
+    private static func corruptStamp() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd-HHmmss"
+        return f.string(from: Date())
     }
 
     // Applies every pending schema migration, oldest first. Static and pure so the harness can
@@ -959,9 +1104,14 @@ final class ConfigStore {
         }
         if (cfg.run.schemaVersion ?? 1) < 6 {
             // The Auto switch: on only when every field it covers was still "auto".
-            // Otherwise off, with the existing values as the typed ones.
+            // Otherwise off, with the existing values as the typed ones. A field reading its
+            // current default counts as untouched: step 5 rewrote the shipped "0" tier to the
+            // default "10G" for every <6 config, and judging that rewrite as a typed choice
+            // would flip every migrating config to Auto OFF while a fileless fresh config
+            // (default-valued from the start) stays Auto ON.
             let allAuto = RunConfig.isAuto(cfg.run.maxContext) && RunConfig.isAuto(cfg.run.maxMemory)
-                && RunConfig.isAuto(cfg.run.kvFormat) && RunConfig.isAuto(cfg.run.maxCacheDisk)
+                && RunConfig.isAuto(cfg.run.kvFormat)
+                && (cfg.run.maxCacheDisk == RunConfig().maxCacheDisk || RunConfig.isAuto(cfg.run.maxCacheDisk))
             cfg.run.auto = allAuto
             if !allAuto && RunConfig.isAuto(cfg.run.kvFormat) {
                 // The KV picker no longer has an Auto segment — resolve what Auto would
@@ -1019,13 +1169,24 @@ final class ConfigStore {
             cfg.run.schemaVersion = 10
         }
         if (cfg.run.schemaVersion ?? 1) < 11 {
-            // The taskbar widget is additive with defaults the tolerant decoder back-fills —
-            // this step only records that a ≥11 build has seen the config.
+            // Engine 1.7.8 surfaces its two new options (--strict-thinking, --loop-adapter) as
+            // per-model fields. Both are additive with the engine's own defaults (off / none),
+            // which the tolerant decoder back-fills, so this step only records that a ≥11 build
+            // has seen the config.
             cfg.run.schemaVersion = 11
+        }
+        if (cfg.run.schemaVersion ?? 1) < 12 {
+            // The taskbar widget is additive with defaults the tolerant decoder back-fills —
+            // this step only records that a ≥12 build has seen the config.
+            cfg.run.schemaVersion = 12
         }
     }
 
     func save(_ config: AppConfig) {
+        guard !saveBlocked else {
+            lastSaveError = "save blocked: the corrupt config.json could not be moved aside"
+            return
+        }
         do {
             let data = try JSONEncoder().encode(config)
             try data.write(to: fileURL, options: [.atomic])
