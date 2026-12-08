@@ -287,16 +287,25 @@ final class TaskbarController: NSObject {
         }
     }
 
-    // Memory-pressure light (sits under the serve light): green = comfortable, yellow = under
-    // pressure, red = swapping hard. Reads macmon's memory-pressure percent and swap usage; gray
-    // when the hardware sampler has no sample yet (off / starting / unavailable) so it never
-    // falsely reads green.
+    // Memory-pressure light (sits under the serve light): green = normal, yellow = warn, red =
+    // critical — macmon's pressure_level, the kernel notify state Activity Monitor shows. NOT
+    // pressure_percent: that field is RAM USAGE percent and reads ~71% on a healthy machine
+    // (owner caught this light yellow while both Activity Monitor and Vorssaint read normal).
+    // Swap usage rides along as a coarse secondary signal; gray when there is no sample yet so
+    // the light never falsely reads green.
     private func memPressureColor() -> NSColor {
         guard let m = model.hardware.latest?.memory else { return .systemGray }
+        if let level = m.pressureLevel {
+            switch level {
+            case 0: return .systemGreen
+            case 1: return .systemYellow
+            default: return .systemRed
+            }
+        }
+        // Older macmon without the field: fall back to swap only (usage percent is not pressure).
         let swapGiB = Double(m.swapUsage) / 1_073_741_824
-        let pressure = m.pressurePercent ?? 0
-        if pressure >= 80 || swapGiB >= 4 { return .systemRed }
-        if pressure >= 50 || swapGiB >= 1 { return .systemYellow }
+        if swapGiB >= 4 { return .systemRed }
+        if swapGiB >= 1 { return .systemYellow }
         return .systemGreen
     }
 
@@ -365,7 +374,9 @@ final class TaskbarController: NSObject {
             let used = Double(s.memory.ramUsage) / 1_073_741_824
             let total = Double(s.memory.ramTotal) / 1_073_741_824
             let swap = Double(s.memory.swapUsage) / 1_073_741_824
-            let p = s.memory.pressurePercent.map { " · pressure \($0)%" } ?? ""
+            // "RAM x%" not "pressure x%": macmon's pressure_percent is usage percent — calling
+            // it pressure next to a green light read as a contradiction (owner).
+            let p = s.memory.pressurePercent.map { " · RAM \($0)%" } ?? ""
             return String(format: "%.1f of %.0f GiB · swap %.1f GiB", used, total, swap) + p
         }
     }

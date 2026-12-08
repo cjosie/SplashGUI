@@ -31,6 +31,11 @@ struct MacmonSample: Decodable, Equatable {
         let ramUsage: Int64
         let swapTotal: Int64
         let swapUsage: Int64
+        // macmon's "pressure_percent" is RAM USAGE percent, NOT the kernel memory-pressure
+        // state — it reads ~71% on a perfectly healthy machine (owner caught the taskbar light
+        // yellow while Activity Monitor read normal). pressure_level is the real signal:
+        // 0 normal / 1 warn / 2 critical, the same notify levels Activity Monitor shows.
+        let pressureLevel: Int?
         let pressurePercent: Int?
     }
     struct Fan: Decodable, Equatable {
