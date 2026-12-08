@@ -230,11 +230,9 @@ final class TaskbarController: NSObject {
             stat,
             serverReady: model.phase == .ready,
             statusPresent: model.status != nil,
-            prefillGauge: model.prefillGaugeValue,
-            decodeGauge: model.decodeGaugeValue,
             currentStageIsPrefill: model.currentStage == .prefill,
             currentStageIsDecode: model.currentStage == .decode,
-            ttft: model.lastRequestTTFT.map { Int($0) },
+            ttft: model.lastRequestTTFT,
             hardwareSampled: model.hardware.latest != nil)
     }
 

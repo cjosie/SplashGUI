@@ -2795,11 +2795,11 @@ func checkX1Wave2() {
             && TaskbarStat.power.numericField == 4)
     // Collapse rule: a stat with no data right now skips its bar cell (the dropdown keeps it).
     func has(_ s: TaskbarStat, serverReady: Bool = false, status: Bool = false,
-             pre: Double? = nil, dec: Double? = nil, isPre: Bool = false,
-             isDec: Bool = false, ttft: Int? = nil, hw: Bool = false) -> Bool {
+             isPre: Bool = false, isDec: Bool = false,
+             ttft: Double? = nil, hw: Bool = false) -> Bool {
         TaskbarStat.hasData(s, serverReady: serverReady, statusPresent: status,
-                            prefillGauge: pre, decodeGauge: dec, currentStageIsPrefill: isPre,
-                            currentStageIsDecode: isDec, ttft: ttft, hardwareSampled: hw)
+                            currentStageIsPrefill: isPre, currentStageIsDecode: isDec,
+                            ttft: ttft, hardwareSampled: hw)
     }
     check("taskbar collapse: engine stats hidden until the server has data",
           !has(.prefill) && !has(.decode) && !has(.context) && !has(.cacheHit)
@@ -2808,9 +2808,10 @@ func checkX1Wave2() {
           !has(.power) && !has(.temp) && has(.power, hw: true) && has(.memory, hw: true)
             && !has(.fans, hw: false))
     check("taskbar collapse: per-stat data gates",
-          has(.prefill, serverReady: true, status: true, pre: 100)
+          has(.prefill, serverReady: true, isPre: true)
             && has(.decode, serverReady: true, isDec: true)
-            && !has(.decode, serverReady: true)   // ready but no decode reading yet
+            && !has(.decode, serverReady: true)   // ready but not decoding — the gauge reads 0
+            && !has(.prefill, serverReady: true)  // ready but idle (the stage gate, not gauge nil)
             && has(.context, serverReady: true, status: true)
             && has(.ttft, ttft: 842)
             && !has(.status))

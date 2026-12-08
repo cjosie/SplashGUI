@@ -165,13 +165,16 @@ enum TaskbarStat: String, CaseIterable {
     // something at this moment. The dropdown always carries every stat's full value regardless.
     // Pure inputs (the controller feeds them from AppModel/HardwareSampler state) so the harness
     // drives the same rule the widget runs.
+    // NOTE: prefill/decode gate on the REQUEST STAGE, not on gauge presence — the gauges report
+    // 0 (not nil) whenever a status sample exists, so "has a gauge" is true while idle and would
+    // never collapse. A tok/s readout means something only during its stage.
     static func hasData(_ stat: TaskbarStat, serverReady: Bool, statusPresent: Bool,
-                        prefillGauge: Double?, decodeGauge: Double?, currentStageIsPrefill: Bool,
-                        currentStageIsDecode: Bool, ttft: Int?, hardwareSampled: Bool) -> Bool {
+                        currentStageIsPrefill: Bool, currentStageIsDecode: Bool,
+                        ttft: Double?, hardwareSampled: Bool) -> Bool {
         if stat.isHardware { return hardwareSampled }
         switch stat {
-        case .prefill: return serverReady && (currentStageIsPrefill || prefillGauge != nil)
-        case .decode: return serverReady && (currentStageIsDecode || decodeGauge != nil)
+        case .prefill: return serverReady && currentStageIsPrefill
+        case .decode: return serverReady && currentStageIsDecode
         case .context, .cacheHit, .scheduler: return statusPresent
         case .ttft: return ttft != nil
         default: return false   // .status is the light, never a bar cell
