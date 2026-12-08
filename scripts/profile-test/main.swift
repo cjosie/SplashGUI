@@ -2759,24 +2759,24 @@ func checkX1Wave2() {
           "\(TaskbarStat.parse(["power", "cpu", "nonsense"]))")
     check("taskbar default bar set is the power/temp pair",
           Set(TaskbarStat.defaultBar.map { $0.rawValue }) == ["power", "temp"])
-    check("taskbar memory stat is hardware, bar prefix R, opt-in (not in default bar)",
+    check("taskbar memory stat is hardware, bar prefix M (owner), opt-in (not in default bar)",
           TaskbarStat.memory.isHardware
-            && TaskbarStat.memory.barLabel == "R"
+            && TaskbarStat.memory.barLabel == "M"
             && TaskbarStat.parse(["memory"]) == [.memory]
             && !TaskbarStat.defaultBar.contains(.memory))
     check("taskbar fans hidden by default (owner)",
           !TaskbarStat.defaultBar.contains(.fans))
     // Groups are the menu's toggle units: every stat except the always-on serve light appears in
-    // exactly one group, prefill/decode leads (leftmost, beside the lights) as an ordinary pair,
-    // and the owner's pairs are paired.
+    // exactly one group. context/memory leads the bar (owner: the context counter is what people
+    // keep up with), then P/D, then the hardware pairs.
     let groupStats = TaskbarStat.barGroups.flatMap { $0.stats }
     let toggledStats = Set(TaskbarStat.allCases).subtracting([.status])
     check("taskbar groups cover every toggleable stat exactly once, lights excluded",
           Set(groupStats) == toggledStats && groupStats.count == toggledStats.count,
           "groups=\(groupStats.count) toggleable=\(toggledStats.count)")
-    check("taskbar groups: P/D pair leads (prefill top), then context/memory, cpu/gpu, power/temp",
-          TaskbarStat.barGroups.first == .pair(.prefill, .decode)
-            && TaskbarStat.barGroups.contains(.pair(.context, .memory))
+    check("taskbar groups: context/memory leads, then P/D, cpu/gpu, power/temp",
+          TaskbarStat.barGroups.first == .pair(.context, .memory)
+            && TaskbarStat.barGroups.contains(.pair(.prefill, .decode))
             && TaskbarStat.barGroups.contains(.pair(.cpu, .gpu))
             && TaskbarStat.barGroups.contains(.pair(.power, .temp)),
           "first=\(TaskbarStat.barGroups.first.map { $0.title } ?? "nil")")
@@ -2785,6 +2785,13 @@ func checkX1Wave2() {
     check("taskbar pd cells: no prefix letter, tk/s unit names them (owner)",
           TaskbarStat.prefill.barLabel == "" && TaskbarStat.decode.barLabel == ""
             && TaskbarStat.prefill.unit == "tk/s" && TaskbarStat.decode.unit == "tk/s")
+    // The menu's toggle set (owner, 2026-12-08): the four settled pairs keep toggles; the
+    // singles (Fans/Scheduler/TTFT/Cache hit) dropped theirs and are drop-down rows only —
+    // a stale saved id for those never renders in the bar.
+    check("taskbar menu: the four pair toggles; singles are dropdown-only",
+          TaskbarStat.menuGroups == [.pair(.prefill, .decode), .pair(.context, .memory),
+                                     .pair(.cpu, .gpu), .pair(.power, .temp)],
+          "menu=\(TaskbarStat.menuGroups.map { $0.title })")
     // Uniform title grid: every stat's cell (prefix + right-aligned numeric field + unit) must
     // fit inside cellWidth, and the one-letter prefixes must be unique — a shared letter makes
     // two stats read alike in the bar. Prefill/decode carry no letter (their tk/s unit names

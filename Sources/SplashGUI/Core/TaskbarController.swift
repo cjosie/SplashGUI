@@ -1,10 +1,10 @@
 import AppKit
 
 // Menu bar readout (the taskbar widget): an NSStatusItem whose title shows a compact token for
-// each stat kept in the bar, and whose drop-down shows the full value of every stat not in the
-// bar — so each stat lives in exactly one place and the title stays narrow enough to render. Pure display — the
-// widget reads AppModel's @Published state and HardwareSampler's latest sample and can never
-// launch or install macmon (hardware consent stays on the Status tab).
+// each stat kept in the bar, and whose drop-down pairs that title with a fixed two-column
+// readout dashboard (engine stats left, hardware stats right) plus the bar toggles. Pure display
+// — the widget reads AppModel's @Published state and HardwareSampler's latest sample and can
+// never launch or install macmon (hardware consent stays on the Status tab).
 //
 // Lifecycle: created in AppModel.init (inert in the headless harness, where NSApp is nil),
 // shown when config.taskbarEnabled is true, destroyed on toggle-off and at quit. The menu
@@ -22,6 +22,156 @@ final class CenteredStatusCell: NSButtonCell {
     }
 }
 
+// A non-interactive menu row: full-strength menu text, inert to the mouse. The stock routes
+// both fail the owner's ask — disabled items grey out even with attributed titles (AppKit
+// forces it), and enabled actionless ones still catch the blue hover highlight.
+final class MenuTextView: NSView {
+    private var lines: [String] = []
+    private let rowHeight: CGFloat = 18
+    private let pad: CGFloat = 4
+    private let leftInset: CGFloat = 24
+
+    override var isFlipped: Bool { true }
+
+    func setLines(_ newLines: [String]) {
+        guard newLines != lines else { return }
+        lines = newLines
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: 0)]
+        let widest = lines.map { ($0 as NSString).size(withAttributes: attrs).width }.max() ?? 0
+        frame = NSRect(x: frame.minX, y: frame.minY, width: leftInset + widest + 8,
+                       height: pad * 2 + CGFloat(lines.count) * rowHeight)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.menuFont(ofSize: 0),
+            .foregroundColor: NSColor.labelColor,
+        ]
+        var y = pad
+        for line in lines {
+            (line as NSString).draw(at: NSPoint(x: leftInset, y: y), withAttributes: attrs)
+            y += rowHeight
+        }
+    }
+}
+
+// A clickable menu row drawn as a light accent-filled rounded box (owner: makes the action
+// rows read as buttons beside the inert readouts). Native menu items cannot carry a background,
+// so these draw and handle their own clicks. The pill hugs its content — the checkmark slot
+// exists only while checked, so toggling resizes the pill (owner).
+final class MenuButtonView: NSView {
+    private var titleText: String
+    private var checked = false
+    private var enabled = true
+    private let onTap: () -> Void
+    private let rowHeight: CGFloat = 24
+    private let leftInset: CGFloat = 24
+    private let hPad: CGFloat = 10
+    private let vPad: CGFloat = 2   // a smidge of separation between stacked pills (owner)
+    private let checkSlot: CGFloat = 16
+
+    init(title: String, onTap: @escaping () -> Void) {
+        self.titleText = title
+        self.onTap = onTap
+        super.init(frame: NSRect(x: 0, y: 0, width: 10, height: rowHeight))
+        resizeToFit()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isFlipped: Bool { true }
+
+    func setState(title: String? = nil, checked: Bool, enabled: Bool = true) {
+        if let title, title != titleText { titleText = title; resizeToFit() }
+        // The pill hugs its content (owner): the checkmark slot exists ONLY while checked, so
+        // toggling resizes the pill instead of leaving a leading gap on unchecked rows.
+        if checked != self.checked { self.checked = checked; resizeToFit() }
+        self.enabled = enabled
+        needsDisplay = true
+    }
+
+    private func resizeToFit() {
+        frame = NSRect(x: frame.minX, y: frame.minY,
+                       width: leftInset + (checked ? checkSlot : 0) + textWidth(titleText) + hPad * 2 + 8,
+                       height: rowHeight)
+    }
+
+    private func textWidth(_ s: String) -> CGFloat {
+        (s as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.menuFont(ofSize: 0),
+            .foregroundColor: NSColor.labelColor,
+        ]
+        let box = NSRect(x: leftInset, y: vPad,
+                         width: (checked ? checkSlot : 0) + textWidth(titleText) + hPad * 2,
+                         height: rowHeight - vPad * 2)
+        NSColor.controlAccentColor.withAlphaComponent(enabled ? 0.18 : 0.08).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+        // Center the text vertically in the box (flipped view: draw(at:) is the top-left).
+        let textH = (titleText as NSString).size(withAttributes: attrs).height
+        let textY = box.minY + (box.height - textH) / 2
+        var x = box.minX + hPad
+        if checked {
+            ("✓" as NSString).draw(at: NSPoint(x: x, y: textY), withAttributes: attrs)
+            x += checkSlot
+        }
+        (titleText as NSString).draw(at: NSPoint(x: x, y: textY), withAttributes: attrs)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if enabled { onTap() }
+    }
+}
+
+// The readout grid (owner): two columns of static rows — engine-side stats left, hardware stats
+// right. One custom view keeps the columns aligned and the text full-strength.
+final class ReadoutGridView: NSView {
+    private var leftLines: [String] = []
+    private var rightLines: [String] = []
+    private let rowHeight: CGFloat = 18
+    private let pad: CGFloat = 4
+    private let leftInset: CGFloat = 24
+    private let columnGap: CGFloat = 28
+
+    override var isFlipped: Bool { true }
+
+    func setColumns(left: [String], right: [String]) {
+        guard left != leftLines || right != rightLines else { return }
+        leftLines = left; rightLines = right
+        frame = NSRect(x: frame.minX, y: frame.minY,
+                       width: leftInset + columnWidth(left) + columnGap + columnWidth(right) + 8,
+                       height: pad * 2 + CGFloat(max(left.count, right.count)) * rowHeight)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.menuFont(ofSize: 0),
+            .foregroundColor: NSColor.labelColor,
+        ]
+        var y = pad
+        for i in 0..<max(leftLines.count, rightLines.count) {
+            if i < leftLines.count {
+                (leftLines[i] as NSString).draw(at: NSPoint(x: leftInset, y: y), withAttributes: attrs)
+            }
+            if i < rightLines.count {
+                (rightLines[i] as NSString).draw(
+                    at: NSPoint(x: leftInset + columnWidth(leftLines) + columnGap, y: y),
+                    withAttributes: attrs)
+            }
+            y += rowHeight
+        }
+    }
+
+    private func columnWidth(_ lines: [String]) -> CGFloat {
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: 0)]
+        return lines.map { ($0 as NSString).size(withAttributes: attrs).width }.max() ?? 0
+    }
+}
+
 @MainActor
 final class TaskbarController: NSObject {
     private let model: AppModel
@@ -29,10 +179,11 @@ final class TaskbarController: NSObject {
     private var menu: NSMenu?
     private var timer: Timer?
 
-    private var headerItem: NSMenuItem?
-    private var statusRow: NSMenuItem?
-    private var statRows: [TaskbarStat: NSMenuItem] = [:]
-    private var groupItems: [NSMenuItem] = []
+    private var headerView: MenuTextView?
+    private var statusView: MenuTextView?
+    private var readoutGrid: ReadoutGridView?
+    private var startStopView: MenuButtonView?
+    private var groupViews: [MenuButtonView] = []
 
     init(model: AppModel) { self.model = model }
 
@@ -50,8 +201,8 @@ final class TaskbarController: NSObject {
         statusItem?.menu = nil
         statusItem = nil
         menu = nil
-        headerItem = nil; statusRow = nil
-        statRows.removeAll(); groupItems.removeAll()
+        headerView = nil; statusView = nil; readoutGrid = nil; startStopView = nil
+        groupViews.removeAll()
     }
 
     private func build() {
@@ -59,48 +210,61 @@ final class TaskbarController: NSObject {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let header = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        headerItem = header
+        // Static readouts are custom-drawn views (owner): disabled menu items grey out even
+        // with attributed titles, and enabled actionless ones still catch the blue hover.
+        // Custom-view rows are inert — no highlight, no response — at full-strength text.
+        let headerView = MenuTextView()
+        let headerRow = NSMenuItem()
+        headerRow.view = headerView
+        menu.addItem(headerRow)
+        self.headerView = headerView
 
-        let statusRow = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        statusRow.isEnabled = false
-        menu.addItem(statusRow)
-        self.statusRow = statusRow
+        let statusView = MenuTextView()
+        let statusRowItem = NSMenuItem()
+        statusRowItem.view = statusView
+        menu.addItem(statusRowItem)
+        self.statusView = statusView
+
+        // Start/stop right under the status line (owner): eyeball the configured model, whack
+        // Start from the taskbar instead of opening the app.
+        let startStop = MenuButtonView(title: "Start") { [weak self] in self?.toggleEngine() }
+        let startStopRow = NSMenuItem()
+        startStopRow.view = startStop
+        menu.addItem(startStopRow)
+        self.startStopView = startStop
 
         menu.addItem(.separator())
 
-        for stat in TaskbarStat.allCases {
-            let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            row.isEnabled = false
-            menu.addItem(row)
-            statRows[stat] = row
-        }
+        // The readout grid: two static columns (engine stats left, hardware stats right).
+        let grid = ReadoutGridView()
+        let gridRow = NSMenuItem()
+        gridRow.view = grid
+        menu.addItem(gridRow)
+        self.readoutGrid = grid
 
         menu.addItem(.separator())
-        let configHeader = NSMenuItem(title: "Show in the bar", action: nil, keyEquivalent: "")
-        configHeader.isEnabled = false
+        let configHeaderView = MenuTextView()
+        configHeaderView.setLines(["Show in the bar"])
+        let configHeader = NSMenuItem()
+        configHeader.view = configHeaderView
         menu.addItem(configHeader)
-        for (index, group) in TaskbarStat.barGroups.enumerated() {
-            let item = NSMenuItem(title: group.title, action: #selector(toggleGroup(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-            item.state = .off
-            menu.addItem(item)
-            groupItems.append(item)
+        for (index, group) in TaskbarStat.menuGroups.enumerated() {
+            let v = MenuButtonView(title: group.title) { [weak self] in self?.toggleGroup(at: index) }
+            let row = NSMenuItem()
+            row.view = v
+            menu.addItem(row)
+            groupViews.append(v)
         }
 
         menu.addItem(.separator())
-        let offItem = NSMenuItem(title: "Disable taskbar widget", action: #selector(disableWidget), keyEquivalent: "")
-        offItem.target = self
-        menu.addItem(offItem)
-        let openItem = NSMenuItem(title: "Open SplashGUI", action: #selector(openApp), keyEquivalent: "")
-        openItem.target = self
-        menu.addItem(openItem)
-        let quitItem = NSMenuItem(title: "Quit SplashGUI", action: #selector(quitApp), keyEquivalent: "q")
-        quitItem.target = self
-        menu.addItem(quitItem)
+        // Every action row is a boxed button view now (owner); Quit gives up its ⌘Q key
+        // equivalent — custom-view rows cannot carry one.
+        let offView = MenuButtonView(title: "Disable taskbar widget") { [weak self] in self?.model.config.taskbarEnabled = false }
+        let offRow = NSMenuItem(); offRow.view = offView; menu.addItem(offRow)
+        let openView = MenuButtonView(title: "Open SplashGUI") { [weak self] in self?.openApp() }
+        let openRow = NSMenuItem(); openRow.view = openView; menu.addItem(openRow)
+        let quitView = MenuButtonView(title: "Quit SplashGUI") { NSApp.terminate(nil) }
+        let quitRow = NSMenuItem(); quitRow.view = quitView; menu.addItem(quitRow)
 
         item.menu = menu
         item.button?.title = ""
@@ -126,29 +290,36 @@ final class TaskbarController: NSObject {
 
     // One toggle drives a whole group — a pair adds/removes both of its stats together — which is
     // what keeps the menu short as the stat count grows.
-    @objc private func toggleGroup(_ sender: NSMenuItem) {
-        guard sender.tag >= 0, sender.tag < TaskbarStat.barGroups.count else { return }
-        let ids = TaskbarStat.barGroups[sender.tag].stats.map { $0.rawValue }
+    private func toggleGroup(at index: Int) {
+        guard index >= 0, index < TaskbarStat.menuGroups.count else { return }
+        let ids = TaskbarStat.menuGroups[index].stats.map { $0.rawValue }
         var set = model.config.taskbarStats
         if ids.allSatisfy({ set.contains($0) }) { ids.forEach { set.remove($0) } } else { ids.forEach { set.insert($0) } }
         model.config.taskbarStats = set
         tick()
     }
 
-    @objc private func disableWidget() { model.config.taskbarEnabled = false }
+    private func toggleEngine() {
+        switch model.phase {
+        case .ready, .starting, .stopping: model.stop()
+        default: model.start()
+        }
+    }
 
-    @objc private func openApp() {
+    private func openApp() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.windows.first { $0.isVisible }?.makeKeyAndOrderFront(nil)
     }
-
-    @objc private func quitApp() { NSApp.terminate(nil) }
 
     // Retitle the headline + every row from the model's current state. Called on build, on
     // config change, and once a second from the timer.
     func tick() {
         guard statusItem != nil, menu != nil else { return }
-        let bar = TaskbarStat.parse(model.config.taskbarStats)
+        // Effective bar = the permanent stats plus whatever toggleable stats the saved config
+        // opts in. A stale saved id outside those (e.g. "fans" from an older build) never
+        // renders in the bar — there is no toggle for it any more.
+        let toggleable = Set(TaskbarStat.menuGroups.flatMap { $0.stats })
+        let bar = TaskbarStat.parse(model.config.taskbarStats).intersection(toggleable)
 
         statusItem?.button?.attributedTitle = headline(bar: bar)
         // Re-fit the item to the current title: variableLength grows for a wide title but does not
@@ -157,21 +328,18 @@ final class TaskbarController: NSObject {
         // and does not jitter as values change.
         statusItem?.button?.sizeToFit()
 
+        // The engine's name is Splash (owner) — SplashGUI is the app wrapping it.
         let version = model.engineVersion ?? "not installed"
-        headerItem?.title = "SplashGUI · engine \(version)"
-        statusRow?.title = statusLine()
+        headerView?.setLines(["Splash · engine \(version)"])
+        statusView?.setLines([statusLine()])
 
-        // The drop-down carries the full-value detail for every stat NOT in the title, so a
-        // stat always lives in exactly one place (bar or menu) and none is ever hidden.
-        for (stat, row) in statRows {
-            let inBar = bar.contains(stat)
-            // `status` is carried by the serve light + the status line at the top of the menu, so
-            // its per-stat detail row is never shown.
-            row.isHidden = inBar || stat == .status
-            if !inBar && stat != .status { row.title = "\(stat.label) — \(value(for: stat))" }
-        }
-        for (index, item) in groupItems.enumerated() {
-            item.state = TaskbarStat.barGroups[index].stats.allSatisfy { bar.contains($0) } ? .on : .off
+        let running = model.phase == .ready || model.phase == .starting || model.phase == .stopping
+        startStopView?.setState(title: running ? "Stop" : "Start", checked: false,
+                                enabled: model.phase != .starting && model.phase != .stopping)
+
+        readoutGrid?.setColumns(left: readoutLeft(), right: readoutRight())
+        for (index, v) in groupViews.enumerated() {
+            v.setState(checked: TaskbarStat.menuGroups[index].stats.allSatisfy { bar.contains($0) })
         }
     }
 
@@ -201,22 +369,23 @@ final class TaskbarController: NSObject {
             let blank = String(repeating: " ", count: w)
             switch group {
             case let .pair(a, b):
-                // The prefill/decode pair never collapses while enabled (owner): an idle row
-                // reads its stat's name ("Prefill"/"Decode") and swaps to the live token when
-                // the stage has data. Every other pair collapses when neither stat has data.
-                let named = a == .prefill && b == .decode
+                // Prefill/decode/context never collapse while enabled (owner): an idle row
+                // reads its stat's name and swaps to the live token when it has data. Memory
+                // carries no placeholder — it rides the hardware sample. Placeholders are
+                // lowercased for the bar only (owner: long-form words read as shouting in
+                // uppercase; acronyms/units are fine either way). The dropdown keeps the
+                // title-case labels.
+                let phA = a == .prefill || a == .decode || a == .context
+                let phB = b == .prefill || b == .decode || b == .context
                 let showA = bar.contains(a) && hasData(a)
                 let showB = bar.contains(b) && hasData(b)
-                if named {
+                if phA || phB {
                     guard bar.contains(a) || bar.contains(b) else { continue }
                 } else if !showA && !showB {
                     continue
                 }
-                // Placeholders are lowercased for the bar only (owner: words in long form read
-                // as shouting in uppercase; acronyms/units are fine either way). The dropdown
-                // keeps the title-case labels.
-                topCells.append(padEnd(showA ? token(a) : (named ? a.label.lowercased() : blank), w))
-                bottomCells.append(padEnd(showB ? token(b) : (named ? b.label.lowercased() : blank), w))
+                topCells.append(padEnd(showA ? token(a) : (phA ? a.label.lowercased() : blank), w))
+                bottomCells.append(padEnd(showB ? token(b) : (phB ? b.label.lowercased() : blank), w))
             case let .single(a):
                 guard bar.contains(a), hasData(a) else { continue }
                 topCells.append(padEnd(token(a), w))
@@ -320,70 +489,93 @@ final class TaskbarController: NSObject {
         case .stopping: return "Stopping…"
         case .exited(let why): return "Exited: \(why)"
         case .stopped:
-            if let err = model.lastError { return "Stopped: \(err)" }
-            return "Stopped"
+            // Name the configured model so the user can eyeball "yes, that's the one I set up"
+            // before hitting Start (owner).
+            let m = model.effectiveModel ?? model.effectiveModelID
+            if let err = model.lastError {
+                return m.isEmpty ? "Stopped · \(err)" : "Stopped · \(m) · \(err)"
+            }
+            return m.isEmpty ? "Stopped" : "Stopped · \(m)"
         }
     }
 
-    private func value(for stat: TaskbarStat) -> String {
-        switch stat {
-        case .status:
-            return statusLine()
-        case .prefill:
-            return model.currentStage == .prefill ? fmtTps(model.prefillGaugeValue ?? 0) : "–"
-        case .decode:
-            return model.currentStage == .decode ? fmtTps(model.decodeGaugeValue ?? 0) : "–"
-        case .context:
-            guard let frac = model.lastContextUsedFraction else { return "–" }
-            let tok = model.lastContextUsedTokens
-            if let t = tok { return String(format: "%.0f%% · %dK tok", frac * 100, t / 1000) }
-            return String(format: "%.0f%%", frac * 100)
-        case .ttft:
-            guard let ms = model.lastRequestTTFT else { return "–" }
-            return String(format: "%.0f ms", ms)
-        case .scheduler:
-            guard let snap = model.status else { return "–" }
-            let total = (snap.queued ?? 0) + (snap.prefilling ?? 0) + (snap.decoding ?? 0)
-            return "\(total) (\(snap.queued ?? 0)q · \(snap.prefilling ?? 0)p · \(snap.decoding ?? 0)d)"
-        case .cacheHit:
-            guard let rate = model.status?.cacheHitRate else { return "–" }
-            return String(format: "%.0f%%", rate * 100)
-        case .power:
-            guard let s = model.hardware.latest else { return hardwareState() }
-            return String(format: "%.1f W", s.allPower)
-        case .cpu:
-            guard let s = model.hardware.latest else { return hardwareState() }
-            return String(format: "%.0f%%", s.cpuActiveRatio * 100)
-        case .gpu:
-            guard let s = model.hardware.latest else { return hardwareState() }
-            return String(format: "%.0f%%", s.gpuScaledRatio * 100)
-        case .temp:
-            guard let s = model.hardware.latest else { return hardwareState() }
-            let hot = max(s.temp.cpuTempAvg ?? 0, s.temp.gpuTempAvg ?? 0)
-            guard hot > 0 else { return "–" }
-            return String(format: "%.0f °C", hot)
-        case .fans:
-            guard let s = model.hardware.latest else { return hardwareState() }
-            if let fan = s.fans?.first { return "\(fan.rpm) rpm" }
-            if let pct = s.batteryPercent { return "\(pct)%" }
-            return "–"
-        case .memory:
-            guard let s = model.hardware.latest else { return hardwareState() }
-            let used = Double(s.memory.ramUsage) / 1_073_741_824
-            let total = Double(s.memory.ramTotal) / 1_073_741_824
-            let swap = Double(s.memory.swapUsage) / 1_073_741_824
-            // "RAM x%" not "pressure x%": macmon's pressure_percent is usage percent — calling
-            // it pressure next to a green light read as a contradiction (owner).
-            let p = s.memory.pressurePercent.map { " · RAM \($0)%" } ?? ""
-            return String(format: "%.1f of %.0f GiB · swap %.1f GiB", used, total, swap) + p
+    // The readout grid's two columns (owner): engine-side stats left, hardware stats right.
+    // Every line is "Label — values"; missing data reads "–".
+    private func readoutLeft() -> [String] {
+        var lines: [String] = []
+        if let ms = model.lastRequestTTFT {
+            lines.append("TTFT · \(Int(ms)) ms")
+        } else {
+            lines.append("TTFT · _ ms")
         }
+        lines.append("Prefill · " + tpsLine(
+            current: model.currentStage == .prefill ? Int(model.prefillGaugeValue ?? 0) : nil,
+            peak5m: model.prefillMax5m, session: model.prefillTpsSessionMax))
+        lines.append("Decode · " + tpsLine(
+            current: model.currentStage == .decode ? Int(model.decodeGaugeValue ?? 0) : nil,
+            peak5m: model.decodeMax5m, session: model.decodeTpsSessionMax))
+        if let d = model.draftAcceptance {
+            lines.append(String(format: "Draft · %.0f%%", d * 100))
+        } else {
+            lines.append("Draft · _%")
+        }
+        if let rate = model.status?.cacheHitRate {
+            lines.append(String(format: "Cache hit · %.0f%%", rate * 100))
+        } else {
+            lines.append("Cache hit · _%")
+        }
+        if let snap = model.status {
+            let total = (snap.queued ?? 0) + (snap.prefilling ?? 0) + (snap.decoding ?? 0)
+            lines.append("Scheduler · \(total) (\(snap.queued ?? 0)q · \(snap.prefilling ?? 0)p · \(snap.decoding ?? 0)d)")
+        } else {
+            lines.append("Scheduler · _")
+        }
+        return lines
+    }
+
+    // "440 · 5m 460 · ses 512" — the current stage value (nil outside the stage), the rolling
+    // 5-minute max, and the session max. Missing reads "_" (owner); values ≥1000 compact to "1.2k".
+    private func tpsLine(current: Int?, peak5m: Double?, session: Double?) -> String {
+        func fmt(_ v: Double?) -> String {
+            guard let v else { return "_" }
+            return v >= 1000 ? String(format: "%.1fk", v / 1000) : String(format: "%.0f", v)
+        }
+        let cur: String
+        if let current {
+            cur = current >= 1000 ? String(format: "%.1fk", Double(current) / 1000) : "\(current)"
+        } else {
+            cur = "_"
+        }
+        return "\(cur) · 5m \(fmt(peak5m)) · ses \(fmt(session))"
+    }
+
+    private func readoutRight() -> [String] {
+        guard let s = model.hardware.latest else {
+            let st = hardwareState()
+            return ["Power · \(st)", "CPU · \(st)", "GPU · \(st)", "Temps · \(st)"]
+        }
+        var lines: [String] = []
+        // ANE dropped (owner: never seen it report wattage) — CPU, GPU, and the SMC system total.
+        var power = "Power · CPU \(String(format: "%.1f", s.cpuPower)) · GPU \(String(format: "%.1f", s.gpuPower))"
+        if let sys = s.sysPower { power += " · sys \(String(format: "%.1f", sys))" }
+        lines.append(power + " W")
+        var cpu = "CPU · \(Int(s.cpuActiveRatio * 100))%"
+        for tier in s.cpuTiers { cpu += " · \(tier.label) \(tier.freqMhz)" }
+        lines.append(cpu + " MHz")
+        lines.append("GPU · \(Int(s.gpuScaledRatio * 100))% · \(s.gpuFreqMhz) MHz")
+        var temps = "Temps"
+        if let c = s.temp.cpuTempAvg { temps += " · CPU \(Int(c))°" }
+        if let g = s.temp.gpuTempAvg { temps += " · GPU \(Int(g))°" }
+        if let fan = s.fans?.first { temps += " · fan \(fan.rpm) rpm" }
+        lines.append(temps)
+        return lines
     }
 
     // Raw value for the menu-bar title — NO padding and NO unit suffix here: the controller lays
     // each token out on the uniform grid (prefix, right-aligned numeric field, unit), so the
     // widths live in TaskbarStat.numericField/unit, not baked into the string. Idle / no-sample
     // reads as a bare digit; the full state text ("off", "unavailable") lives in the drop-down
-    // rows via value(for:).
+    // readout grid.
     private func barValue(for stat: TaskbarStat) -> String {
         switch stat {
         case .status:
@@ -429,7 +621,4 @@ final class TaskbarController: NSObject {
         }
     }
 
-    private func fmtTps(_ v: Double) -> String {
-        v >= 1000 ? String(format: "%.1fk tok/s", v / 1000) : String(format: "%.0f tok/s", v)
-    }
 }

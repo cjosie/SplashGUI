@@ -70,7 +70,7 @@ enum TaskbarStat: String, CaseIterable {
         case .gpu: return "G"
         case .temp: return "T"
         case .fans: return "F"
-        case .memory: return "R"
+        case .memory: return "M"   // owner: M for memory (was R)
         }
     }
 
@@ -98,13 +98,12 @@ enum TaskbarStat: String, CaseIterable {
     }
 
     // The bar's groups in left-to-right order (the two lights are always furthest left, so this
-    // list starts immediately to their right). Prefill/decode is an ordinary pair — prefill on
-    // top, decode below (owner, superseding the tag-team stack). context/memory pairs the model's
-    // working set with the machine's RAM; cpu/gpu pair the two utilisation readouts; power/temp
-    // pair consumption with heat. Fans ride alone right after them and are hidden by default.
+    // list starts immediately to their right). context/memory leads — the context counter is the
+    // one people keep up with (owner); then prefill/decode (prefill on top, decode below), then
+    // the hardware stats. Fans ride alone right after and are hidden by default.
     static let barGroups: [Group] = [
-        .pair(.prefill, .decode),
         .pair(.context, .memory),
+        .pair(.prefill, .decode),
         .pair(.cpu, .gpu),
         .pair(.power, .temp),
         .single(.fans),
@@ -159,6 +158,16 @@ enum TaskbarStat: String, CaseIterable {
     // Fans are hidden by default (owner). The two lights (serve + memory pressure) are always
     // shown and are not part of this set.
     static var defaultBar: Set<TaskbarStat> { [.power, .temp] }
+
+    // The groups the menu offers as toggles (owner, 2026-12-08: the settled pairs keep their
+    // toggles; Fans/Scheduler/TTFT/Cache hit dropped theirs and live as drop-down rows only —
+    // a stale saved id for those never renders in the bar).
+    static let menuGroups: [Group] = [
+        .pair(.prefill, .decode),
+        .pair(.context, .memory),
+        .pair(.cpu, .gpu),
+        .pair(.power, .temp),
+    ]
 
     // Ids in a stored set, filtered to known stats — a config written by a future build with
     // an unknown id must not crash the widget or resurrect a deleted stat.
