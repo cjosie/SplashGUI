@@ -3,11 +3,15 @@ import SwiftUI
 struct StatusTab: View {
     @EnvironmentObject var model: AppModel
 
-    var body: some View {
-        if model.phase == .ready, let snap = model.status {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    memorySection(snap)
+    var body: some View { statusPage }
+
+    // The page is always up (owner): blank readouts until the engine reports, so the window can
+    // be sized before Start instead of jumping between two layouts.
+    private var statusPage: some View {
+        let snap = model.status ?? .empty
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                memorySection(snap)
                     HStack(alignment: .top, spacing: 10) {
                         Card("TTFT", msText(model.lastRequestTTFT), note: "server p50",
                              help: "Time to first token: how long a request waits before its first token arrives. The median across recent requests, as the server reports it. Long prompts raise it; cached prefixes lower it.")
@@ -36,56 +40,35 @@ struct StatusTab: View {
                              help: "Total requests in the scheduler, split in the line below: queue waiting, prefill reading its prompt, decode generating.")
                     }
 
-                    HardwareSection(sampler: model.hardware)
-                }
-                .padding(16)
+                HardwareSection(sampler: model.hardware)
             }
-        } else {
-            // The idle page still gets the hardware row: what the Mac is doing while the
-            // engine sleeps is exactly the question the module answers.
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(spacing: 10) {
-                        Image(systemName: "gauge")
-                            .font(.system(size: 34))
-                            .foregroundStyle(.secondary)
-                        Text(statusText)
-                            .foregroundStyle(.secondary)
-                        if let v = model.engineVersion {
-                            Text("engine \(v) installed at \(EngineInstaller.currentLink.path)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-
-                    HardwareSection(sampler: model.hardware)
-                }
-                .padding(16)
-            }
+            .padding(16)
         }
     }
 
     @ViewBuilder
     private func memorySection(_ snap: StatusSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Two quick "am I running out?" glances sharing one row; the Splash budget bar keeps
-            // the full width below them.
-            HStack(alignment: .top, spacing: 10) {
-                if physicalRAM != nil { ramBar }
+        // Two columns (owner): the Splash budget keeps the left column at full height, RAM and
+        // disk stack on the right — saves vertical height on the status page.
+        HStack(alignment: .top, spacing: 16) {
+            budgetBar(snap)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 12) {
+                if physicalRAM != nil { ramBar(snap.govSystemPressure) }
                 if MachineInfo.totalDisk != nil { diskBar(snap) }
             }
-            budgetBar(snap)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     // System RAM at a glance. The three numbers the old banner line spelled out, as a bar; the
-    // legend below it still states them exactly.
-    private var ramBar: some View {
+    // legend below it still states them exactly. System pressure rides this line (owner: moved
+    // off the budget caption, which lost growth/denied/peak with it).
+    private func ramBar(_ pressure: String?) -> some View {
         SegmentBar(
             label: "RAM",
-            trailing: "\(MachineInfo.gb(physicalRAM ?? 0)) total",
+            trailing: "\(MachineInfo.gb(physicalRAM ?? 0)) total"
+                + (pressure.map { " · pressure \($0)" } ?? ""),
             segments: [
                 .init(name: "Splash", bytes: model.modelFootprint, color: .blue),
                 .init(name: "macOS", bytes: otherUsed, color: .orange),
@@ -131,63 +114,81 @@ struct StatusTab: View {
     @ViewBuilder
     private func budgetBar(_ snap: StatusSnapshot) -> some View {
         let limit = snap.govLimit ?? 0
-        // No governor data (or an engine that doesn't report it): the bar is meaningless —
-        // skip it rather than render a "0.0 GB of 0.0 GB used" bar with full-width segments.
-        if limit > 0 {
-            let accounts = snap.govAccounts.filter { $0.currentBytes > 0 }
-            let charged = snap.govCharged ?? accounts.reduce(0) { $0 + $1.currentBytes }
-            let headroom = snap.govHeadroom ?? max(0, limit - charged)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text("Splash budget")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(MachineInfo.gb(charged)) of \(MachineInfo.gb(limit)) used")
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                GeometryReader { geo in
-                    HStack(spacing: 2) {
-                        ForEach(Array(accounts.enumerated()), id: \.offset) { _, a in
-                            Rectangle()
-                                .fill(accountColor(a.name))
-                                .frame(width: max(0, geo.size.width * min(1, CGFloat(a.currentBytes) / CGFloat(limit))))
-                        }
-                        Rectangle()
-                            .fill(Color.secondary.opacity(0.25))
-                            .frame(maxWidth: .infinity)
+        // No governor data (engine stopped or not reporting): the block still stands (owner —
+        // blank until the engine is up), just with empty values.
+        Group {
+            if limit > 0 {
+                let accounts = snap.govAccounts.filter { $0.currentBytes > 0 }
+                let charged = snap.govCharged ?? accounts.reduce(0) { $0 + $1.currentBytes }
+                let headroom = snap.govHeadroom ?? max(0, limit - charged)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("Splash budget")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(MachineInfo.gb(charged)) of \(MachineInfo.gb(limit)) used")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
                     }
-                }
-                .frame(height: 16)
-                .clipShape(Capsule())
-                HStack(spacing: 14) {
-                    ForEach(Array(accounts.enumerated()), id: \.offset) { _, a in
+                    // Contiguous, square-ended (owner): gaps + capsule crescents read as black
+                    // borders around each segment.
+                    GeometryReader { geo in
+                        HStack(spacing: 0) {
+                            ForEach(Array(accounts.enumerated()), id: \.offset) { _, a in
+                                Rectangle()
+                                    .fill(accountColor(a.name))
+                                    .frame(width: max(0, geo.size.width * min(1, CGFloat(a.currentBytes) / CGFloat(limit))))
+                            }
+                            Rectangle()
+                                .fill(Color.secondary.opacity(0.25))
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .frame(height: 16)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    // Flow layout (owner): chips wrap BETWEEN items onto as many lines as the
+                    // column needs instead of wrapping mid-label.
+                    FlowLayout(spacing: 14) {
+                        ForEach(Array(accounts.enumerated()), id: \.offset) { _, a in
+                            HStack(spacing: 4) {
+                                Circle().fill(accountColor(a.name)).frame(width: 7, height: 7)
+                                Text("\(accountLabel(a.name)) \(MachineInfo.gb(a.currentBytes))")
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                            .fixedSize()
+                        }
                         HStack(spacing: 4) {
-                            Circle().fill(accountColor(a.name)).frame(width: 7, height: 7)
-                            Text("\(accountLabel(a.name)) \(MachineInfo.gb(a.currentBytes))")
+                            Circle().fill(Color.secondary.opacity(0.25)).frame(width: 7, height: 7)
+                            Text("headroom \(MachineInfo.gb(headroom))")
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
+                        .fixedSize()
+                        // No limit chip (owner): the top line's "X of Y used" already states it.
                     }
-                    HStack(spacing: 4) {
-                        Circle().fill(Color.secondary.opacity(0.25)).frame(width: 7, height: 7)
-                        Text("headroom \(MachineInfo.gb(headroom))")
-                            .monospacedDigit()
+                    .font(.caption)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("Splash budget")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("– of – used")
+                            .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
-                    Spacer()
-                    Text("limit \(MachineInfo.gb(limit))")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                    Rectangle()
+                        .fill(Color.secondary.opacity(0.25))
+                        .frame(height: 16)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
                 }
-                .font(.caption)
-                Text(budgetCaption(snap))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
-            .help("The engine's own budget accounting against the hard budget it was launched with. Segments are the engine's accounts: fixed (weights and fixed runtime), kv (the KV page pool), states (the linear-attention state cache); gray is headroom, what may still grow.")
         }
+        .help("The engine's own budget accounting against the hard budget it was launched with. Segments are the engine's accounts: fixed (weights and fixed runtime), kv (the KV page pool), states (the linear-attention state cache); gray is headroom, what may still grow.")
     }
 
     private func accountColor(_ name: String) -> Color {
@@ -201,20 +202,18 @@ struct StatusTab: View {
         }
     }
 
+    // Short on purpose (owner): the budget legend flows to two lines in the narrow column, and
+    // the help text spells out what each account holds.
     private func accountLabel(_ name: String) -> String {
         switch name {
-        case "fixed": return "fixed (weights + runtime)"
-        case "kv": return "KV cache"
-        case "states": return "linear-attention states"
+        case "fixed": return "fixed"
+        case "kv": return "KV"
+        case "states": return "states"
         case "vision_arena": return "vision arena"
         case "embeddings": return "embeddings"
+        case "state_staging": return "staging"
         default: return name
         }
-    }
-
-    private func budgetCaption(_ snap: StatusSnapshot) -> String {
-        let growth = snap.govGrowthAllowed == nil ? "?" : (snap.govGrowthAllowed! ? "growth allowed" : "growth blocked")
-        return "\(growth) · denied \(snap.govDeniedReservations ?? 0) · system pressure \(snap.govSystemPressure ?? "–") · peak \(MachineInfo.bytesText(snap.memActualPeak))"
     }
 
     @ViewBuilder
@@ -258,19 +257,6 @@ struct StatusTab: View {
 
     private func snapOfDraft() -> Double? {
         model.draftAcceptance ?? model.history.last?.draftAcceptance
-    }
-
-    private var statusText: String {
-        switch model.phase {
-        case .starting:
-            return "Starting: status appears once the model has loaded"
-        case .stopping:
-            return "Stopping…"
-        case .ready:
-            return "waiting for /status…"
-        default:
-            return "Server not running; press Start in the toolbar"
-        }
     }
 
     private func diskPersistentText(_ persistent: Bool?) -> String {

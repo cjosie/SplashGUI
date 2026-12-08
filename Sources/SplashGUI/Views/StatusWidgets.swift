@@ -224,26 +224,33 @@ struct SegmentBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+            // One line (owner): "RAM [bar] 48.0 GB total" — the label and total flank the bar
+            // instead of stacking above it, which buys the status page the vertical room the
+            // hardware chart needs.
+            HStack(spacing: 8) {
                 Text(label)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer()
+                // Contiguous, square-ended (owner): gaps + capsule crescents let the dark page
+                // background show around every segment, reading as black borders.
+                GeometryReader { geo in
+                    HStack(spacing: 0) {
+                        ForEach(Array(segmentWidths(in: geo.size.width).enumerated()), id: \.offset) { i, pt in
+                            Rectangle()
+                                .fill(segments[i].color)
+                                .frame(width: max(0, pt))
+                        }
+                    }
+                }
+                .frame(height: 8)
+                // Slight rounding to match the UI's radii (owner) — shallow enough that the
+                // end crescents stay invisible.
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .frame(maxWidth: .infinity)
                 Text(trailing)
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
-            GeometryReader { geo in
-                HStack(spacing: 2) {
-                    ForEach(Array(segmentWidths(in: geo.size.width).enumerated()), id: \.offset) { i, pt in
-                        Rectangle()
-                            .fill(segments[i].color)
-                            .frame(width: max(0, pt))
-                    }
-                }
-            }
-            .frame(height: 8)
-            .clipShape(Capsule())
             // Tight on purpose: side by side, the four-item Disk legend needs ~387pt of content
             // and the bar is ~409pt wide at the minimum window width, so an adaptive grid or the
             // budget bar's 14pt gap both push it onto a second line. The scale factor lets it
@@ -279,6 +286,41 @@ struct SegmentBar: View {
             ws[largest] = max(0, ws[largest] - deficit)
         }
         return ws
+    }
+}
+
+// Wraps chips onto as many lines as the width needs without breaking a chip's own text
+// (owner: the budget legend was wrapping mid-label in the narrow column).
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 14
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // An unbounded proposal (some sizing passes propose infinity) must NOT mean "one line":
+        // placement then wraps at the finite column width and overflows the reported height,
+        // which SwiftUI clips. Assume a narrow column instead — over-reporting height is safe,
+        // under-reporting clips.
+        let proposed = proposal.width
+        let maxWidth = (proposed != nil && proposed!.isFinite) ? proposed! : 400
+        var x: CGFloat = 0; var y: CGFloat = 0; var rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > maxWidth { x = 0; y += rowH + lineSpacing; rowH = 0 }
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+        }
+        return CGSize(width: maxWidth == .infinity ? x : min(x, maxWidth), height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x: CGFloat = 0; var y: CGFloat = 0; var rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > bounds.width { x = 0; y += rowH + lineSpacing; rowH = 0 }
+            v.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(s))
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+        }
     }
 }
 
@@ -488,7 +530,7 @@ struct TimeSeriesChart<S>: View {
 
                 drawBracket(ctx: ctx, width: size.width, plotH: plotH)
             }
-            .frame(height: 170)
+            .frame(height: 130)
             .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(

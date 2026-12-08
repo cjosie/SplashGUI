@@ -3,6 +3,10 @@ import Foundation
 struct StatusSnapshot {
     let raw: [String: Any]
 
+    // A blank snapshot for the always-on status page (owner): every readout is nil until the
+    // engine actually reports, so the layout keeps its height before Start.
+    static var empty: StatusSnapshot { StatusSnapshot(raw: [:]) }
+
     subscript(_ path: [String]) -> Any? {
         var current: Any? = raw
         for key in path {

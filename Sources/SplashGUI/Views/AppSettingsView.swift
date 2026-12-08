@@ -9,12 +9,14 @@ import AppKit
 // widget), so these toggles ride the same consent path the old cards used.
 struct AppSettingsView: View {
     @EnvironmentObject var model: AppModel
+    @State private var importStatus: String?
 
     var body: some View {
         SettingsPage {
             appUpdateSection
             engineSourceSection
             statusSection
+            importSection
         }
         // A fixed, narrower column (owner): the long hardware line wraps instead of stretching
         // the window, and the engine-source blurbs are meant to wrap anyway.
@@ -169,6 +171,53 @@ struct AppSettingsView: View {
             .help("Package power, core clocks, GPU, temperatures and fans, read sudoless through macmon, the open-source Apple Silicon monitor (MIT licensed). Enabling installs macmon if nothing is found and runs it as a child process of this app only while enabled; disabling stops it. The live readout stays on the Status tab.")
             Toggle("Taskbar widget", isOn: $model.config.taskbarEnabled)
                 .help("A live menu-bar readout of the engine and hardware. Display-only — it never launches macmon or the engine. Keep a few stats in the bar title and the rest live in the drop-down; you choose which with the \"Show in the bar\" checkboxes in the widget's menu.")
+        }
+    }
+
+    // MARK: Stock Splash import (moved from the Model tab — a one-time thing, owner)
+
+    private var importSection: some View {
+        SettingsSection("Stock Splash import") {
+            if model.stockSplashAvailable {
+                HStack(spacing: 8) {
+                    Button("Import settings from Splash…") { confirmStockImport() }
+                        .help("Brings the model, serve settings and local models you set in the stock Splash app into this app. Splash's own API key lives in the macOS Keychain and is never read here.")
+                    Text("from the stock Splash app")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let importStatus {
+                        Text(importStatus)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+            } else {
+                Text("No stock Splash settings found on this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // Preview the stock-Splash import, confirm it in an alert that lists every change, then
+    // apply. The preview runs the same pure merge the apply uses, so what is listed is exactly
+    // what lands.
+    private func confirmStockImport() {
+        guard let result = model.previewStockImport() else { return }
+        let alert = NSAlert()
+        alert.messageText = "Import settings from Splash?"
+        var body = result.changes.isEmpty ? "Nothing importable was found." : result.changes.joined(separator: "\n")
+        if !result.skipped.isEmpty {
+            body += "\n\nNot imported:\n" + result.skipped.joined(separator: "\n")
+        }
+        body += "\n\nSettings you never changed in Splash keep this app's own defaults. A running server keeps its current arguments until restarted."
+        alert.informativeText = body
+        alert.addButton(withTitle: "Import")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if let applied = model.importStockSplash() {
+            importStatus = "imported \(applied.changes.count) setting\(applied.changes.count == 1 ? "" : "s")"
         }
     }
 }

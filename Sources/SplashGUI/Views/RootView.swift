@@ -93,8 +93,22 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
     @State private var section: Section = .model
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    // Full-screen misbehaves with the top safe area ignored (the title-bar strip vanishes —
+    // owner's long-standing bug): respect the inset there, ignore it in windowed mode where
+    // the strip sits flush under the traffic lights.
+    @State private var isFullScreen = false
 
     var body: some View {
+        // The full-screen top band (a slim system toolbar row above the strip) is macOS
+        // reserving toolbar space that hiddenTitleBar doesn't suppress there — removing the
+        // sidebar toggle didn't collapse it; owner accepted the quirk (known-issues.md).
+        rootStack
+            .ignoresSafeArea(.container, edges: isFullScreen ? [] : [.top])
+        .background(FullScreenTracker(isFullScreen: $isFullScreen))
+        .frame(minWidth: 1040, minHeight: 620)
+    }
+
+    private var rootStack: some View {
         VStack(spacing: 0) {
             titleBar
             NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -124,8 +138,6 @@ struct RootView: View {
                 }
             }
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 1040, minHeight: 620)
     }
 
     // A `.toolbar` sizes its items to content, so the context slot's `maxWidth: .infinity`
@@ -145,6 +157,17 @@ struct RootView: View {
         .padding(.trailing, 16)
         .frame(height: 54)
         .background(.bar)
+        // The one-pixel seam between the title-bar strip and the page (owner: match the look),
+        // starting at the sidebar's edge — it frames the main window, not the sidebar column.
+        // A fixed-height rectangle with leading padding: an HStack wrapper would take the
+        // strip's full height and center the line INTO the controls (owner caught it crossing
+        // the context bar).
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: 1)
+                .padding(.leading, 140)
+        }
         .background(WindowDragArea())
     }
 
@@ -221,6 +244,34 @@ struct RootView: View {
             return "Ready · \(m)"
         case .stopping: return "Stopping…"
         case .exited(let why): return "Exited: \(why)"
+        }
+    }
+}
+
+// Watches the window's full-screen state so the root can conditionally ignore the top safe
+// area (see RootView.isFullScreen).
+private struct FullScreenTracker: NSViewRepresentable {
+    @Binding var isFullScreen: Bool
+
+    func makeNSView(context: Context) -> NSView {
+        let v = TrackingView()
+        v.onFullScreenChange = { isFullScreen = $0 }
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class TrackingView: NSView {
+        var onFullScreenChange: ((Bool) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            let nc = NotificationCenter.default
+            for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+                nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    self?.onFullScreenChange?(window.styleMask.contains(.fullScreen))
+                }
+            }
+            onFullScreenChange?(window.styleMask.contains(.fullScreen))
         }
     }
 }

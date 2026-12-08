@@ -7,30 +7,19 @@ import UniformTypeIdentifiers
 struct ModelTab: View {
     @EnvironmentObject var model: AppModel
     @State private var showAddLocal = false
-    @State private var importStatus: String?
 
     var body: some View {
         // The server controls (Start/Stop, port, chips, context slot) live in the custom
         // title bar — see ServerToolbarControls in StatusWidgets.swift + RootView.titleBar.
         SettingsPage {
             SettingsSection("Model") {
-                if model.stockSplashAvailable {
-                    HStack(spacing: 8) {
-                        Button("Import settings from Splash…") { confirmStockImport() }
-                            .help("Brings the model, serve settings and local models you set in the stock Splash app into this app. Splash's own API key lives in the macOS Keychain and is never read here.")
-                        Text("from the stock Splash app")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if let importStatus {
-                            Text(importStatus)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
+                // Two columns (owner): identity/sizing rows left, precision/knobs right —
+                // same vertical height as one long stack. The stock-Splash import moved to
+                // the ⌘, Settings pane (a one-time thing, not a tab fixture).
+                HStack(alignment: .top, spacing: 20) {
+                    modelColumnLeft
+                    modelColumnRight
                 }
-                modelColumn
-                    .frame(maxWidth: 640, alignment: .leading)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -41,10 +30,8 @@ struct ModelTab: View {
         }
     }
 
-    // The two columns are separate computed properties: inline they push the GridRow's
-    // result-builder tree past the type-checker's complexity limit.
-
-    private var modelColumn: some View {
+    // Left column: the picker, the identity rows, Auto + sizing, KV and weights.
+    private var modelColumnLeft: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text("Model")
@@ -117,6 +104,13 @@ struct ModelTab: View {
             // segment; at that value nothing is passed on the command line.
             pickerRow("Weights", $model.config.run.weights, options: [("original", "original"), ("auto", "auto")])
                 .help("How this model's weights load (serve --weights). Original: weights load exactly as on-disk. Auto: BF16/F16 are loaded at Q8_0, about half their memory and the bytes a token reads. Smaller tensors and MXFP8 tensors are left alone. Restart to apply.")
+        }
+    }
+
+    // Right column: precision pickers, thinking knobs, capability-conditional memory fields
+    // and the two serve toggles.
+    private var modelColumnRight: some View {
+        VStack(alignment: .leading, spacing: 10) {
             if model.memoryKnobs.state {
                 pickerRow("Recurrent state", $model.config.run.stateFormat, options: [("fp32", "fp32"), ("bf16", "bf16")])
                     .help("Storage precision of the running requests' recurrent state (serve --state-format). bf16 halves each state's memory; cached states store int8 codes in either format unless Cached state below says exact. Restart to apply.")
@@ -212,26 +206,6 @@ struct ModelTab: View {
         }
     }
 
-    // Preview the stock-Splash import, confirm it in a sheet that lists every change, then
-    // apply. The preview runs the same pure merge the apply uses, so what is listed is exactly
-    // what lands.
-    private func confirmStockImport() {
-        guard let result = model.previewStockImport() else { return }
-        let alert = NSAlert()
-        alert.messageText = "Import settings from Splash?"
-        var body = result.changes.isEmpty ? "Nothing importable was found." : result.changes.joined(separator: "\n")
-        if !result.skipped.isEmpty {
-            body += "\n\nNot imported:\n" + result.skipped.joined(separator: "\n")
-        }
-        body += "\n\nSettings you never changed in Splash keep this app's own defaults. A running server keeps its current arguments until restarted."
-        alert.informativeText = body
-        alert.addButton(withTitle: "Import")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        if let applied = model.importStockSplash() {
-            importStatus = "imported \(applied.changes.count) setting\(applied.changes.count == 1 ? "" : "s")"
-        }
-    }
     private func saveCustomToList() {
         let id = model.config.run.modelID
         let repo = id.split(separator: ":").first.map(String.init) ?? id

@@ -430,6 +430,15 @@ final class AppModel: ObservableObject {
         // A saved "enabled" means the user already consented; start() resolves only and can
         // never download — if macmon vanished since, the card falls back to its prompt.
         if config.hardwareStatsEnabled { hardware.start() }
+        // Seed the HF cache size at launch (owner): the status poll that keeps it fresh only
+        // runs while serving, so without this the disk bar's models segment stayed empty until
+        // the first Start. The walk is off-main; the write stays on the main actor.
+        Task { @MainActor in
+            let bytes = await Task.detached(priority: .utility) {
+                MachineInfo.hfCacheBytes()
+            }.value
+            self.hfCacheBytes = bytes
+        }
         // The widget is display-only, so a saved "enabled" just re-shows it — no consent gate.
         if config.taskbarEnabled { taskbar.applyEnabled() }
 

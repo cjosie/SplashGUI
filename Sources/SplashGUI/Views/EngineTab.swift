@@ -10,9 +10,15 @@ struct EngineTab: View {
 
     var body: some View {
         SettingsPage {
-            engineSection
-            cacheSection
-            neuralSection
+            // Two columns (owner): the tall cache card left, engine + neural right — same
+            // vertical height as one long stack.
+            HStack(alignment: .top, spacing: 16) {
+                cacheSection
+                VStack(spacing: 20) {
+                    engineSection
+                    neuralSection
+                }
+            }
             Text("Restart the server to apply these changes (Apply & Restart in the toolbar).")
                 .font(.caption2)
                 .foregroundStyle(.secondary)

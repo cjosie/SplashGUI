@@ -18,6 +18,10 @@ struct LoggingTab: View {
 
     var body: some View {
         SettingsPage {
+            // Two columns (owner): logging + storage left, performance + export right; the
+            // session list stays full-width below. Same vertical height as five stacked cards.
+            HStack(alignment: .top, spacing: 16) {
+                VStack(spacing: 20) {
             SettingsSection("Session logging") {
                 Toggle("Log /v1 sessions through the app proxy", isOn: $model.config.loggingEnabled)
                 if model.phase != .stopped && model.launchedLoggingEnabled != model.config.loggingEnabled {
@@ -66,6 +70,8 @@ struct LoggingTab: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+                }
+                VStack(spacing: 20) {
             SettingsSection("Performance") {
                 Toggle("Log performance samples", isOn: $model.config.performanceLoggingEnabled)
                     .help("Writes the same /status numbers the Status tab shows (TTFT, prefill/decode tok/s, draft acceptance, cache hit, scheduler and memory) to a JSONL day file while the server is prefilling or generating. It rides the existing status poll, so it adds no requests to the engine.")
@@ -122,6 +128,8 @@ struct LoggingTab: View {
                      : "Exports cover every retained day (the retention setting above is the only cap). JSON exports use the same line shape as the log files, so jq and python read them unchanged; the Markdown transcript renders the turns for reading and sharing.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+                }
             }
             SettingsSection("Recent sessions") {
                 if tail.isEmpty {
