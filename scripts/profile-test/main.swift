@@ -2116,6 +2116,49 @@ func checkStartStopRace() {
     m2.config.run.modelID = A   // leave the fixture model for any later reader
 }
 
+// MARK: - app self-update resolution (pure)
+
+// The pure half of AppUpdater: tag/asset/digest parsing and the newer-than rule. The install
+// mechanics (download, hdiutil, bundle swap) touch the live tree and stay out of the harness.
+func checkAppUpdater() {
+    let sha = String(repeating: "a", count: 64)
+    func assets(_ name: String, _ digest: String?) -> [[String: Any]] {
+        var a: [String: Any] = ["name": name]
+        if let digest { a["digest"] = digest }
+        return [a]
+    }
+    // Only our own tag scheme resolves — an engine-style or foreign tag must never become an update.
+    check("app update tag parses only the splashgui/v scheme",
+          AppUpdater.version(tagName: "splashgui/v1.7.0") == "1.7.0"
+            && AppUpdater.version(tagName: "v1.7.0") == nil
+            && AppUpdater.version(tagName: "1.7.0") == nil
+            && AppUpdater.version(tagName: "splashgui/v") == nil)
+    check("app update asset naming",
+          AppUpdater.assetName(version: "1.7.0") == "SplashGUI-1.7.0.dmg")
+    let good = AppUpdater.update(tagName: "splashgui/v1.7.0",
+                                 assets: assets("SplashGUI-1.7.0.dmg", "sha256:" + sha))
+    check("app update resolves a well-formed release",
+          good?.version == "1.7.0" && good?.sha256 == sha
+            && good?.dmgURL == "https://github.com/cjosie/SplashGUI/releases/download/splashgui/v1.7.0/SplashGUI-1.7.0.dmg",
+          "url=\(good?.dmgURL ?? "nil")")
+    check("app update rejects missing/wrong asset or malformed digest",
+          AppUpdater.update(tagName: "splashgui/v1.7.0", assets: assets("SplashGUI-1.7.0.dmg", nil)) == nil
+            && AppUpdater.update(tagName: "splashgui/v1.7.0", assets: assets("SplashGUI-1.7.0.dmg", sha)) == nil
+            && AppUpdater.update(tagName: "splashgui/v1.7.0", assets: assets("SplashGUI-1.7.0.dmg", "md5:" + sha)) == nil
+            && AppUpdater.update(tagName: "splashgui/v1.7.0", assets: assets("SplashGUI-1.7.0.zip", "sha256:" + sha)) == nil
+            && AppUpdater.update(tagName: "splashgui/v1.7.0", assets: assets("SplashGUI-1.7.0.dmg", "sha256:" + String(repeating: "a", count: 63))) == nil
+            && AppUpdater.update(tagName: "splashgui/v1.7.0", assets: assets("SplashGUI-1.7.0.dmg", "sha256:" + String(repeating: "z", count: 64))) == nil)
+    // Hex digits normalize to lowercase so the case-insensitive compare downstream sees one shape.
+    check("app update lowercases the digest hex",
+          AppUpdater.update(tagName: "splashgui/v1.7.0",
+                            assets: assets("SplashGUI-1.7.0.dmg", "sha256:" + String(repeating: "A", count: 64)))?.sha256 == sha)
+    check("app update newer-than uses numeric version order",
+          AppUpdater.isNewer("1.7.0", than: "1.6.2")
+            && AppUpdater.isNewer("1.10.0", than: "1.6.2")
+            && !AppUpdater.isNewer("1.6.2", than: "1.7.0")
+            && !AppUpdater.isNewer("1.6.2", than: "1.6.2"))
+}
+
 // MARK: - wave-2 X1: schemaVersion absent-key migration, save errors, pin-override sanitization
 
 // M10: a keyless config (pre-1.0 Splashpad or hand-edited) must run the WHOLE ladder —
@@ -2287,4 +2330,28 @@ func checkX1Wave2() {
             && TaskbarStat.barGroups.contains(.pair(.power, .temp))
             && TaskbarStat.barGroups.contains(.single(.fans)),
           "first=\(TaskbarStat.barGroups.first.map { $0.title } ?? "nil")")
+    // Fixed-width fields keep the two title rows column-aligned. The width must fit every stat's
+    // prefix + worst-case digit count + unit suffix — a token wider than its field pushes into
+    // the next column (the drift this replaced). Prefixes: 2 chars ("P ") or none; digits per the
+    // controller's pad widths; suffixes K/ms/%/°/G/W.
+    check("taskbar field widths fit every stat's worst-case token",
+          TaskbarStat.contextField >= 5   // 1024K
+            && TaskbarStat.memoryField >= 4   // 256G
+            && TaskbarStat.prefillField >= 5  // "P 999"
+            && TaskbarStat.decodeField >= 6   // "D 9999"
+            && TaskbarStat.cpuField >= 5      // "C 100%"
+            && TaskbarStat.gpuField >= 5      // "G 100%"
+            && TaskbarStat.powerField >= 6    // "  9.9W"
+            && TaskbarStat.tempField >= 5     // "T 100°"
+            && TaskbarStat.schedulerField >= 5 // "S 999"
+            && TaskbarStat.ttftField >= 6     // "   999ms"
+            && TaskbarStat.cacheHitField >= 4 // "100%"
+            && TaskbarStat.fansField >= 6,    // "F 9999"
+          "widths drift if a field is below its stat's worst-case token")
+    check("taskbar pair field width is the wider of its two stats",
+          TaskbarStat.fieldWidth(for: .pair(.context, .memory)) == 5
+            && TaskbarStat.fieldWidth(for: .pair(.prefill, .decode)) == 6
+            && TaskbarStat.fieldWidth(for: .pair(.cpu, .gpu)) == 5
+            && TaskbarStat.fieldWidth(for: .pair(.power, .temp)) == 6
+            && TaskbarStat.fieldWidth(for: .single(.fans)) == 6)
 }

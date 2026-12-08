@@ -111,6 +111,49 @@ enum TaskbarStat: String, CaseIterable {
         .single(.fans),
     ]
 
+    // Fixed-width fields for the compact title. The controller lays every group cell out at its
+    // group's width (the widest possible token among the group's stats) instead of the pair's
+    // current content — otherwise columns drift between the two rows as values change digit count,
+    // and adjacent groups of different widths never line up. Digits are the worst case: a value
+    // can only exceed its field by growing (e.g. 1000 tok/s prefill), which pushes right, never
+    // back into the previous column.
+    static let contextField = 5      // "1024K" — 3-digit thousands + K
+    static let memoryField = 4       // " 256G"
+    static let prefillField = 5      // "P 999"
+    static let decodeField = 6       // "D 9999"
+    static let cpuField = 5          // "C 100%"
+    static let gpuField = 5          // "G 100%"
+    static let powerField = 6        // "  9.9W" (worst case one digit wider: 7)
+    static let tempField = 5         // "T 100°"
+    static let schedulerField = 5    // "S 999"
+    static let ttftField = 6         // "   999ms"
+    static let cacheHitField = 4     // "100%"
+    static let fansField = 6         // "F 9999"
+
+    // The fixed field width for a group's cell. Pairs take the widest of their two stats so both
+    // rows share one column width; singles take their own stat's.
+    static func fieldWidth(for group: Group) -> Int {
+        switch group {
+        case let .pair(a, b): return max(fieldWidth(for: .single(a)), fieldWidth(for: .single(b)))
+        case .single(let a):
+            switch a {
+            case .context: return contextField
+            case .memory: return memoryField
+            case .prefill: return prefillField
+            case .decode: return decodeField
+            case .cpu: return cpuField
+            case .gpu: return gpuField
+            case .power: return powerField
+            case .temp: return tempField
+            case .scheduler: return schedulerField
+            case .ttft: return ttftField
+            case .cacheHit: return cacheHitField
+            case .fans: return fansField
+            case .status: return 0
+            }
+        }
+    }
+
     // The stats that start out in the menu-bar title. A deliberately small set — the bar can only
     // hold a few before macOS hides it for being too wide; everything else lives in the drop-down.
     // The two lights (serve + memory pressure) are always shown and are not part of this set.

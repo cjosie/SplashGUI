@@ -191,19 +191,21 @@ final class TaskbarController: NSObject {
         var bottomCells = ["●"]
 
         for group in TaskbarStat.barGroups {
+            // Every cell is laid out at its GROUP's fixed width (widest possible token, see
+            // TaskbarStats.fieldWidth) — not the pair's current content — so columns align across
+            // rows and across groups whatever values or enabled-groups change.
+            let w = TaskbarStat.fieldWidth(for: group)
             switch group {
             case let .pair(a, b):
                 let ta = bar.contains(a) ? token(a) : ""
                 let tb = bar.contains(b) ? token(b) : ""
                 if ta.isEmpty && tb.isEmpty { continue }
-                let w = max(ta.count, tb.count)
                 topCells.append(padEnd(ta, w))
                 bottomCells.append(padEnd(tb, w))
             case let .single(a):
                 guard bar.contains(a) else { continue }
-                let t = token(a)
-                topCells.append(t)
-                bottomCells.append(String(repeating: " ", count: t.count))
+                topCells.append(padEnd(token(a), w))
+                bottomCells.append(String(repeating: " ", count: w))
             }
         }
 
