@@ -124,7 +124,9 @@ enum TaskbarStat: String, CaseIterable {
     // right edge — so columns line up across rows AND across groups whatever is enabled. A
     // per-group width table (the previous design) still left cells of different lengths side by
     // side, which read as misaligned even when each cell padded consistently.
-    static let cellWidth = 8
+    // 7, not 8: the widest cell (power, "W 99.9W") is exactly 6 chars, so 7 leaves one pad
+    // space per cell — at 8 the trailing padding read as a ~4-char gap between entries (owner).
+    static let cellWidth = 7
 
     // The numeric field width and unit suffix for a stat's title token. The controller pads the
     // raw value right-aligned into `numericField`, appends `unit`, and right-pads the whole token
