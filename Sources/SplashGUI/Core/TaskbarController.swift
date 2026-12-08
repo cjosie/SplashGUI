@@ -191,10 +191,10 @@ final class TaskbarController: NSObject {
         var bottomCells = ["●"]
 
         for group in TaskbarStat.barGroups {
-            // Every cell is laid out at its GROUP's fixed width (widest possible token, see
-            // TaskbarStats.fieldWidth) — not the pair's current content — so columns align across
-            // rows and across groups whatever values or enabled-groups change.
-            let w = TaskbarStat.fieldWidth(for: group)
+            // Every cell is exactly TaskbarStat.cellWidth chars — uniform across groups, so the
+            // title is one aligned grid no matter which groups are enabled (per-group widths left
+            // cells of different lengths side by side, which read as misaligned).
+            let w = TaskbarStat.cellWidth
             switch group {
             case let .pair(a, b):
                 let ta = bar.contains(a) ? token(a) : ""
@@ -222,8 +222,25 @@ final class TaskbarController: NSObject {
     }
 
     // Plain (unstyled) token text for a stat in the bar; the dot is colored after assembly.
+    // Grid layout inside the cell: prefix in column 1, raw value right-aligned into its numeric
+    // field, unit suffix hugging the right edge, right-padded to `cellWidth` — every token lands
+    // on the same columns whatever stat sits beside it.
     private func token(_ stat: TaskbarStat) -> String {
-        stat == .status ? "●" : stat.barLabel + barValue(for: stat)
+        if stat == .status { return "●" }
+        var value = barValue(for: stat)
+        // The field is the grid's alignment unit: a value longer than it (1000+ tok/s decode,
+        // 1000+ ms TTFT) is compacted so EVERY cell keeps its columns — the dropdown carries
+        // full precision for anything not in the bar.
+        if stat == .decode, let tps = Int(value), tps >= 1000 {
+            value = String(format: "%.1fk", Double(tps) / 1000)
+        }
+        if stat == .ttft, let ms = Int(value), ms >= 1000 { value = "999" }
+        // Uniform cell: prefix + right-aligned field + unit, right-padded to cellWidth. Every
+        // numeric column therefore lands on the same character position whatever sits beside it.
+        let cell = stat.barLabel
+            + String(repeating: " ", count: max(0, stat.numericField - value.count))
+            + value + stat.unit
+        return padEnd(cell, TaskbarStat.cellWidth)
     }
 
     private func padEnd(_ s: String, _ width: Int) -> String {
@@ -321,52 +338,46 @@ final class TaskbarController: NSObject {
         }
     }
 
-    // Fixed-width value for the menu-bar title — every numeral right-aligned in a set digit count,
-    // space-padded (not zero-padded, so small values read cleanly at the bar's tiny size) so the
-    // title width stays constant as values change (paired with the monospaced title font). Idle /
-    // no-sample reads as a bare digit; the full state text ("off", "unavailable") lives in the
-    // drop-down rows via value(for:).
+    // Raw value for the menu-bar title — NO padding and NO unit suffix here: the controller lays
+    // each token out on the uniform grid (prefix, right-aligned numeric field, unit), so the
+    // widths live in TaskbarStat.numericField/unit, not baked into the string. Idle / no-sample
+    // reads as a bare digit; the full state text ("off", "unavailable") lives in the drop-down
+    // rows via value(for:).
     private func barValue(for stat: TaskbarStat) -> String {
         switch stat {
         case .status:
             return ""
         case .prefill:
-            return pad(model.currentStage == .prefill ? Int(model.prefillGaugeValue ?? 0) : 0, 3)
+            return "\(model.currentStage == .prefill ? Int(model.prefillGaugeValue ?? 0) : 0)"
         case .decode:
-            return pad(model.currentStage == .decode ? Int(model.decodeGaugeValue ?? 0) : 0, 4)
+            return "\(model.currentStage == .decode ? Int(model.decodeGaugeValue ?? 0) : 0)"
         case .context:
-            return pad(Int(model.lastContextUsedTokens ?? 0) / 1000, 4) + "K"
+            return "\(Int(model.lastContextUsedTokens ?? 0) / 1000)"
         case .ttft:
-            return pad(Int(model.lastRequestTTFT ?? 0), 4) + "ms"
+            return "\(Int(model.lastRequestTTFT ?? 0))"
         case .scheduler:
             let total = model.status.map { ($0.queued ?? 0) + ($0.prefilling ?? 0) + ($0.decoding ?? 0) } ?? 0
-            return pad(total, 3)
+            return "\(total)"
         case .cacheHit:
-            return pad(Int((model.status?.cacheHitRate ?? 0) * 100), 3) + "%"
+            return "\(Int((model.status?.cacheHitRate ?? 0) * 100))"
         case .power:
-            return String(format: "%5.1fW", model.hardware.latest?.allPower ?? 0)
+            return String(format: "%.1f", model.hardware.latest?.allPower ?? 0)
         case .cpu:
-            return pad(Int((model.hardware.latest?.cpuActiveRatio ?? 0) * 100), 3) + "%"
+            return "\(Int((model.hardware.latest?.cpuActiveRatio ?? 0) * 100))"
         case .gpu:
-            return pad(Int((model.hardware.latest?.gpuScaledRatio ?? 0) * 100), 3) + "%"
+            return "\(Int((model.hardware.latest?.gpuScaledRatio ?? 0) * 100))"
         case .temp:
-            guard let s = model.hardware.latest else { return pad(0, 3) + "°" }
-            return pad(Int(max(s.temp.cpuTempAvg ?? 0, s.temp.gpuTempAvg ?? 0)), 3) + "°"
+            guard let s = model.hardware.latest else { return "0" }
+            return "\(Int(max(s.temp.cpuTempAvg ?? 0, s.temp.gpuTempAvg ?? 0)))"
         case .fans:
-            if let fan = model.hardware.latest?.fans?.first { return pad(fan.rpm, 4) }
-            if let pct = model.hardware.latest?.batteryPercent { return pad(pct, 4) }
-            return pad(0, 4)
+            if let fan = model.hardware.latest?.fans?.first { return "\(fan.rpm)" }
+            if let pct = model.hardware.latest?.batteryPercent { return "\(pct)" }
+            return "0"
         case .memory:
-            guard let s = model.hardware.latest else { return pad(0, 3) + "G" }
-            return pad(Int(s.memory.ramUsage >> 30), 3) + "G"
+            guard let s = model.hardware.latest else { return "0" }
+            return "\(Int(s.memory.ramUsage >> 30))"
         }
     }
-
-    // Right-align an Int in a `width`-char field, space-padded (grows past it only if the value
-    // exceeds the field). Spaces not zeros: at the bar's tiny point size a real digit and a pad
-    // glyph stay the same advance under the monospaced font, so width is still fixed but idle
-    // values read as " 42" rather than "0042".
-    private func pad(_ v: Int, _ width: Int) -> String { String(format: "%\(width)d", max(0, v)) }
 
     private func hardwareState() -> String {
         switch model.hardware.state {

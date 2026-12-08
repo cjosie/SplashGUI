@@ -2759,9 +2759,9 @@ func checkX1Wave2() {
           "\(TaskbarStat.parse(["power", "cpu", "nonsense"]))")
     check("taskbar default bar set is the power/temp pair",
           Set(TaskbarStat.defaultBar.map { $0.rawValue }) == ["power", "temp"])
-    check("taskbar memory stat is hardware, bar prefix M, opt-in (not in default bar)",
+    check("taskbar memory stat is hardware, bar prefix R, opt-in (not in default bar)",
           TaskbarStat.memory.isHardware
-            && TaskbarStat.memory.barLabel == "M "
+            && TaskbarStat.memory.barLabel == "R"
             && TaskbarStat.parse(["memory"]) == [.memory]
             && !TaskbarStat.defaultBar.contains(.memory))
     // Groups are the menu's toggle units: every stat except the always-on serve light appears in
@@ -2779,28 +2779,18 @@ func checkX1Wave2() {
             && TaskbarStat.barGroups.contains(.pair(.power, .temp))
             && TaskbarStat.barGroups.contains(.single(.fans)),
           "first=\(TaskbarStat.barGroups.first.map { $0.title } ?? "nil")")
-    // Fixed-width fields keep the two title rows column-aligned. The width must fit every stat's
-    // prefix + worst-case digit count + unit suffix — a token wider than its field pushes into
-    // the next column (the drift this replaced). Prefixes: 2 chars ("P ") or none; digits per the
-    // controller's pad widths; suffixes K/ms/%/°/G/W.
-    check("taskbar field widths fit every stat's worst-case token",
-          TaskbarStat.contextField >= 5   // 1024K
-            && TaskbarStat.memoryField >= 4   // 256G
-            && TaskbarStat.prefillField >= 5  // "P 999"
-            && TaskbarStat.decodeField >= 6   // "D 9999"
-            && TaskbarStat.cpuField >= 5      // "C 100%"
-            && TaskbarStat.gpuField >= 5      // "G 100%"
-            && TaskbarStat.powerField >= 6    // "  9.9W"
-            && TaskbarStat.tempField >= 5     // "T 100°"
-            && TaskbarStat.schedulerField >= 5 // "S 999"
-            && TaskbarStat.ttftField >= 6     // "   999ms"
-            && TaskbarStat.cacheHitField >= 4 // "100%"
-            && TaskbarStat.fansField >= 6,    // "F 9999"
-          "widths drift if a field is below its stat's worst-case token")
-    check("taskbar pair field width is the wider of its two stats",
-          TaskbarStat.fieldWidth(for: .pair(.context, .memory)) == 5
-            && TaskbarStat.fieldWidth(for: .pair(.prefill, .decode)) == 6
-            && TaskbarStat.fieldWidth(for: .pair(.cpu, .gpu)) == 5
-            && TaskbarStat.fieldWidth(for: .pair(.power, .temp)) == 6
-            && TaskbarStat.fieldWidth(for: .single(.fans)) == 6)
+    // Uniform title grid: every stat's cell (prefix + right-aligned numeric field + unit) must
+    // fit inside cellWidth, and the one-letter prefixes must be unique — a shared letter makes
+    // two stats read alike in the bar. The controller pads each cell to cellWidth so all numeric
+    // columns land on the same character position whatever groups are enabled.
+    check("taskbar grid: every stat's cell fits cellWidth, prefixes unique",
+          TaskbarStat.allCases.filter { $0 != .status }.allSatisfy {
+              1 + $0.numericField + $0.unit.count <= TaskbarStat.cellWidth
+          }
+            && Set(TaskbarStat.allCases.filter { $0 != .status }.map { $0.barLabel }).count == 12,
+          "cellWidth=\(TaskbarStat.cellWidth)")
+    check("taskbar grid: numeric fields are 3 except power's 4",
+          TaskbarStat.allCases.filter { $0 != .status && $0 != .power }
+              .allSatisfy { $0.numericField == 3 }
+            && TaskbarStat.power.numericField == 4)
 }

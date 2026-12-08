@@ -51,25 +51,27 @@ enum TaskbarStat: String, CaseIterable {
         }
     }
 
-    // Short prefix used only in the compact menu-bar title (the dropdown uses the full `label`).
-    // Stats whose value already carries an unambiguous unit suffix (context K, power W, ttft ms,
-    // cache-hit %) carry no prefix; the rest get a single letter + space. cpu/gpu/temp use C/G/T so
-    // the hardware trio reads as a matched set. `status` renders as a colored dot, no prefix.
+    // One-letter prefix for the compact menu-bar title (the dropdown uses the full `label`).
+    // EVERY stat carries one — including unit-suffixed ones — because the title is a uniform
+    // grid: prefix column 1, right-aligned numeric field, unit hugging the right edge. Mixed
+    // prefixed/unitless stats could not share column positions (owner UAT: "different character
+    // length fields mis-aligning things"). Letters are unique across the stat set; `status`
+    // renders as a colored dot instead.
     var barLabel: String {
         switch self {
         case .status: return ""
-        case .prefill: return "P "
-        case .decode: return "D "
-        case .context: return ""
-        case .ttft: return ""
-        case .scheduler: return "S "
-        case .cacheHit: return ""
-        case .power: return ""
-        case .cpu: return "C "
-        case .gpu: return "G "
-        case .temp: return "T "
-        case .fans: return "F "
-        case .memory: return "M "
+        case .prefill: return "P"
+        case .decode: return "D"
+        case .context: return "X"
+        case .ttft: return "T"
+        case .scheduler: return "S"
+        case .cacheHit: return "H"
+        case .power: return "W"
+        case .cpu: return "C"
+        case .gpu: return "G"
+        case .temp: return "M"
+        case .fans: return "F"
+        case .memory: return "R"
         }
     }
 
@@ -111,46 +113,39 @@ enum TaskbarStat: String, CaseIterable {
         .single(.fans),
     ]
 
-    // Fixed-width fields for the compact title. The controller lays every group cell out at its
-    // group's width (the widest possible token among the group's stats) instead of the pair's
-    // current content — otherwise columns drift between the two rows as values change digit count,
-    // and adjacent groups of different widths never line up. Digits are the worst case: a value
-    // can only exceed its field by growing (e.g. 1000 tok/s prefill), which pushes right, never
-    // back into the previous column.
-    static let contextField = 5      // "1024K" — 3-digit thousands + K
-    static let memoryField = 4       // " 256G"
-    static let prefillField = 5      // "P 999"
-    static let decodeField = 6       // "D 9999"
-    static let cpuField = 5          // "C 100%"
-    static let gpuField = 5          // "G 100%"
-    static let powerField = 6        // "  9.9W" (worst case one digit wider: 7)
-    static let tempField = 5         // "T 100°"
-    static let schedulerField = 5    // "S 999"
-    static let ttftField = 6         // "   999ms"
-    static let cacheHitField = 4     // "100%"
-    static let fansField = 6         // "F 9999"
+    // Uniform title-grid geometry: EVERY group cell is exactly `cellWidth` chars — prefix in
+    // column 1, numeric value right-aligned into its fixed field width, unit suffix hugging the
+    // right edge — so columns line up across rows AND across groups whatever is enabled. A
+    // per-group width table (the previous design) still left cells of different lengths side by
+    // side, which read as misaligned even when each cell padded consistently.
+    static let cellWidth = 8
 
-    // The fixed field width for a group's cell. Pairs take the widest of their two stats so both
-    // rows share one column width; singles take their own stat's.
-    static func fieldWidth(for group: Group) -> Int {
-        switch group {
-        case let .pair(a, b): return max(fieldWidth(for: .single(a)), fieldWidth(for: .single(b)))
-        case .single(let a):
-            switch a {
-            case .context: return contextField
-            case .memory: return memoryField
-            case .prefill: return prefillField
-            case .decode: return decodeField
-            case .cpu: return cpuField
-            case .gpu: return gpuField
-            case .power: return powerField
-            case .temp: return tempField
-            case .scheduler: return schedulerField
-            case .ttft: return ttftField
-            case .cacheHit: return cacheHitField
-            case .fans: return fansField
-            case .status: return 0
-            }
+    // The numeric field width and unit suffix for a stat's title token. The controller pads the
+    // raw value right-aligned into `numericField`, appends `unit`, and right-pads the whole token
+    // to `cellWidth` (prefix + field + unit must fit; the harness pins that). Digits are the worst
+    // case: a value can only exceed its field by growing (e.g. 1000 tok/s prefill), which pushes
+    // right, never back into the previous cell.
+    var numericField: Int {
+        switch self {
+        case .prefill, .decode, .context, .ttft, .scheduler, .cacheHit: return 3
+        case .power: return 4      // "99.9" (one digit wider at 100 W)
+        case .cpu, .gpu, .temp: return 3
+        case .fans: return 3
+        case .memory: return 3
+        case .status: return 0
+        }
+    }
+
+    var unit: String {
+        switch self {
+        case .context: return "K"
+        case .ttft: return "ms"
+        case .cacheHit: return "%"
+        case .power: return "W"
+        case .cpu, .gpu: return "%"
+        case .temp: return "°"
+        case .memory: return "G"
+        default: return ""
         }
     }
 
