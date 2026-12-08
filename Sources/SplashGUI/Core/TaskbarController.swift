@@ -261,6 +261,7 @@ final class TaskbarController: NSObject {
         // equivalent — custom-view rows cannot carry one.
         let offView = MenuButtonView(title: "Disable taskbar widget") { [weak self] in self?.model.config.taskbarEnabled = false }
         let offRow = NSMenuItem(); offRow.view = offView; menu.addItem(offRow)
+        // No Settings… here (owner): the app-name menu already carries it under About.
         let openView = MenuButtonView(title: "Open SplashGUI") { [weak self] in self?.openApp() }
         let openRow = NSMenuItem(); openRow.view = openView; menu.addItem(openRow)
         let quitView = MenuButtonView(title: "Quit SplashGUI") { NSApp.terminate(nil) }
@@ -310,6 +311,7 @@ final class TaskbarController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.windows.first { $0.isVisible }?.makeKeyAndOrderFront(nil)
     }
+
 
     // Retitle the headline + every row from the model's current state. Called on build, on
     // config change, and once a second from the timer.

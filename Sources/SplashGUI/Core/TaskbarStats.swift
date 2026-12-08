@@ -161,10 +161,11 @@ enum TaskbarStat: String, CaseIterable {
 
     // The groups the menu offers as toggles (owner, 2026-12-08: the settled pairs keep their
     // toggles; Fans/Scheduler/TTFT/Cache hit dropped theirs and live as drop-down rows only —
-    // a stale saved id for those never renders in the bar).
+    // a stale saved id for those never renders in the bar). Order mirrors barGroups so the
+    // checkbox list reads top-to-bottom exactly as the bar reads left-to-right (owner).
     static let menuGroups: [Group] = [
-        .pair(.prefill, .decode),
         .pair(.context, .memory),
+        .pair(.prefill, .decode),
         .pair(.cpu, .gpu),
         .pair(.power, .temp),
     ]

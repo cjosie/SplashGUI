@@ -2788,8 +2788,8 @@ func checkX1Wave2() {
     // The menu's toggle set (owner, 2026-12-08): the four settled pairs keep toggles; the
     // singles (Fans/Scheduler/TTFT/Cache hit) dropped theirs and are drop-down rows only —
     // a stale saved id for those never renders in the bar.
-    check("taskbar menu: the four pair toggles; singles are dropdown-only",
-          TaskbarStat.menuGroups == [.pair(.prefill, .decode), .pair(.context, .memory),
+    check("taskbar menu: four pair toggles in bar order (context/memory leads); singles dropdown-only",
+          TaskbarStat.menuGroups == [.pair(.context, .memory), .pair(.prefill, .decode),
                                      .pair(.cpu, .gpu), .pair(.power, .temp)],
           "menu=\(TaskbarStat.menuGroups.map { $0.title })")
     // Uniform title grid: every stat's cell (prefix + right-aligned numeric field + unit) must

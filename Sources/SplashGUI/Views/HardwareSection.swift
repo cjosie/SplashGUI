@@ -1,21 +1,16 @@
 import SwiftUI
 
-// The Status tab's hardware row — the macmon module's whole surface.
+// The Status tab's hardware readout — the macmon module's live surface.
 //
-// Opt-in rule (architecture.md 2026-11-27): this view is the ONLY place the install can be
-// triggered, and only through the button below. The off state is a single slim card, so the
-// feature is discoverable without costing the trimmed status page real vertical space.
-// Turning it off lives in the row's context menu (a permanent visible control would re-add
-// the chrome the 1.4.0 slim-down removed).
+// Opt-in rule (moved 2026-12-08, owner): enable/disable lives in the ⌘, Settings scene — that
+// flip is still the only consent action (AppModel's handler installs macmon when reached through
+// it). This view shows the readout while enabled and a slim pointer to Settings while off, so the
+// feature stays discoverable without costing the trimmed status page real vertical space.
+// Turning it off also lives in the row's context menu.
 
 struct HardwareSection: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var sampler: HardwareSampler
-    // Probed once per appearance: Macmon.resolve() spawns `macmon --version`, which must not
-    // ride the tab's per-second redraws. Off-main (a hung binary must not freeze the tab),
-    // so the card shows a transient "checking" state until the probe lands.
-    @State private var found: MacmonSource?
-    @State private var probed = false
 
     var body: some View {
         Group {
@@ -32,40 +27,20 @@ struct HardwareSection: View {
                     failedCard(msg)
                 }
             } else {
-                promptCard
+                offHintCard
             }
-        }
-        .task {
-            found = await Task.detached(priority: .userInitiated) { Macmon.resolve() }.value
-            probed = true
         }
     }
 
     // MARK: states
 
-    // Off. The button is the consent action: AppModel's toggle handler installs only when
-    // reached through it, and adapts its own label to what resolve() found.
-    private var promptCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            chrome(title: "Hardware stats",
-                   value: !probed ? "…" : found == nil ? "not installed" : "off",
-                   note: !probed ? "checking for macmon…"
-                       : (found.map { "macmon found: \($0.label)" }
-                           ?? "installs macmon \(Macmon.defaultPin.version) (MIT, ~1 MB), or `brew install macmon`"),
-                   help: "Package power, core clocks, GPU, temperatures and fans, read sudoless through macmon, the open-source Apple Silicon monitor (MIT licensed). Nothing is downloaded or launched until you press Enable; macmon then runs as a child process of this app only while enabled.")
-            HStack(spacing: 8) {
-                Spacer()
-                Button(probed && found == nil ? "Install & enable" : "Enable") {
-                    // The flip itself is the consent; AppModel's handler resolves first
-                    // and downloads only when nothing is found.
-                    model.config.hardwareStatsEnabled = true
-                }
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-        }
-        .cardFace()
+    // Off. The enable/disable control lives in Settings (⌘,) now; this is just the pointer.
+    private var offHintCard: some View {
+        chrome(title: "Hardware stats",
+               value: "off",
+               note: "enable in Settings (⌘,)",
+               help: "Package power, core clocks, GPU, temperatures and fans, read sudoless through macmon, the open-source Apple Silicon monitor (MIT licensed). Enable it in Settings (⌘,) — enabling installs macmon if nothing is found and runs it as a child process of this app only while enabled.")
+            .cardFace()
     }
 
     private func pendingCard(_ value: String, note: String) -> some View {

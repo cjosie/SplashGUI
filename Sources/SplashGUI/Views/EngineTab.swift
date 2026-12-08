@@ -13,61 +13,20 @@ struct EngineTab: View {
             engineSection
             cacheSection
             neuralSection
-            appUpdateSection
             Text("Restart the server to apply these changes (Apply & Restart in the toolbar).")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-        }
-        .onChange(of: model.appUpdateStep) { _, newValue in
-            if case .installedRestart = newValue { promptRestart() }
         }
     }
 
     // MARK: Engine
 
+    // The engine source options live in the ⌘, Settings scene (owner, 2026-12-08) — this tab
+    // keeps the launch behavior and the installed-engine readout.
     private var engineSection: some View {
         SettingsSection("Engine") {
             Toggle("Start server on app launch", isOn: $model.config.startOnLaunch)
-                .help("Launch SplashGUI and it serves the saved model on the saved port, no click needed. A server already on the port is adopted instead of double-launched; engine updates (per the source setting below) install first. Closing the window leaves the server running; quitting stops it.")
-            HStack(spacing: 6) {
-                Text("Engine source")
-                    .fixedSize(horizontal: true, vertical: false)
-                Picker("Engine source", selection: $model.config.engineMode) {
-                    Text("This build's pin (\(EngineInstaller.defaultPin.version))").tag(EngineMode.pinned)
-                    Text(model.homebrewEngineVersion.map { "Homebrew install (\($0))" }
-                         ?? "Homebrew install (not found)").tag(EngineMode.homebrew)
-                    Text("Always latest release").tag(EngineMode.latest)
-                    Text("Custom pin").tag(EngineMode.custom)
-                }
-                .labelsHidden()
-                .fixedSize()
-                Spacer()
-            }
-            .help("Pinned: always run the engine version this SplashGUI was released and tested with; bumping it takes a new app build. A Homebrew-installed engine at or above that version is used instead of downloading a copy. Homebrew: use the engine `brew install splash` put on this Mac, whatever version it is. `brew upgrade splash` updates it and no copy is downloaded. Latest: before every start, check GitHub's newest Splash release and install it (checksum verified against the release's own .sha256); if GitHub can't be reached the installed engine stays. Homebrew is not consulted here. Custom: install the exact build named by the three fields below.")
-            switch model.config.engineMode {
-            case .pinned:
-                Toggle("Check for engine update on start", isOn: $model.config.checkEngineUpdate)
-                    .help("On: each start installs the engine this SplashGUI build pins if a different one is installed. Off: only download if no engine is installed yet.")
-            case .homebrew:
-                Text("Uses the engine Homebrew installed at /opt/homebrew/opt/splash, whatever version it is; `brew upgrade splash` updates it. No download. If Homebrew's copy is missing, the pinned engine is used.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            case .latest:
-                Text("Checks GitHub on every start; a newer release downloads before the server launches. Unreachable GitHub keeps the installed engine. Homebrew installs are not consulted.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            case .custom:
-                // No disclosure wrapper: the picker already hides these unless Custom is
-                // picked, so a second fold on top is just one more click.
-                VStack(alignment: .leading, spacing: 10) {
-                    LabeledField("Engine version", $model.config.engineVersionOverride, width: 150)
-                    LabeledField("Engine URL", $model.config.engineURLOverride, width: 360)
-                    LabeledField("SHA-256", $model.config.engineSHA256Override, width: 360)
-                    Text("All three are required; they override the published pin entirely.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
+                .help("Launch SplashGUI and it serves the saved model on the saved port, no click needed. A server already on the port is adopted instead of double-launched; engine updates (per the source setting in Settings, ⌘,) install first. Closing the window leaves the server running; quitting stops it.")
             HStack {
                 Text("Installed engine")
                 Spacer()
@@ -131,89 +90,7 @@ struct EngineTab: View {
         }
     }
 
-    // MARK: App update
-
-    private var appUpdateSection: some View {
-        SettingsSection("SplashGUI") {
-            HStack {
-                Text("This build")
-                Spacer()
-                Text(AppUpdater.currentVersion ?? "?")
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: 10) {
-                Button("Check for updates") { Task { await model.appUpdater.check() } }
-                    .disabled(isUpdateBusy)
-                    .help("Asks GitHub for the newest SplashGUI release. A quiet check also runs once at launch; this never installs anything by itself.")
-                updateStatusView
-                Spacer()
-            }
-        }
-    }
-
-    private var isUpdateBusy: Bool {
-        switch model.appUpdateStep {
-        case .checking, .downloading, .verifying, .staging, .installing: return true
-        default: return false
-        }
-    }
-
-    @ViewBuilder
-    private var updateStatusView: some View {
-        switch model.appUpdateStep {
-        case .idle:
-            EmptyView()
-        case .checking:
-            Text("Checking…").font(.caption).foregroundStyle(.secondary)
-        case .downloading:
-            ProgressView(value: model.appUpdateProgress)
-                .frame(width: 90)
-            Text("Downloading \(Int(model.appUpdateProgress * 100))%")
-                .font(.caption).foregroundStyle(.secondary)
-        case .verifying:
-            Text("Verifying checksum…").font(.caption).foregroundStyle(.secondary)
-        case .staging:
-            Text("Preparing update…").font(.caption).foregroundStyle(.secondary)
-        case .installing:
-            Text("Installing…").font(.caption).foregroundStyle(.secondary)
-        case .upToDate:
-            Text("You're up to date.").font(.caption).foregroundStyle(.secondary)
-        case .updateAvailable(let info):
-            Text("SplashGUI \(info.version) is available.").font(.caption)
-            Button("Install & prepare restart") { installUpdate(info) }
-                .help("Downloads the release DMG, verifies its SHA-256 against GitHub's digest, and swaps this app in place. Nothing runs until you restart.")
-        case .installedRestart:
-            Text("Update installed — restart to run it.").font(.caption)
-            Button("Restart now") { restartApp() }
-        case .failed(let message):
-            Text(message).font(.caption).foregroundStyle(.red)
-        }
-    }
-
-    private func installUpdate(_ info: AppUpdateInfo) {
-        Task {
-            do { try await model.appUpdater.install(info) }
-            catch {
-                model.appUpdateStep = .failed((error as? LocalizedError)?.errorDescription ?? "\(error)")
-            }
-        }
-    }
-
-    private func promptRestart() {
-        let alert = NSAlert()
-        alert.messageText = "Restart SplashGUI to finish the update?"
-        alert.informativeText = "The new version is installed. Restarting stops the server and reloads the model — in-flight requests are lost. Choose Later to restart the app yourself."
-        alert.addButton(withTitle: "Restart now")
-        alert.addButton(withTitle: "Later")
-        if alert.runModal() == .alertFirstButtonReturn { restartApp() }
-    }
-
-    private func restartApp() {
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL,
-                                           configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
-        NSApp.terminate(nil)
-    }
+    // The app-update card moved to the ⌘, Settings scene (owner, 2026-12-08).
 
     private var installedEngineText: String {
         let version = model.engineVersion ?? "not installed"

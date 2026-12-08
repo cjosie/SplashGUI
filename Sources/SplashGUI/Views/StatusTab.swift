@@ -37,8 +37,6 @@ struct StatusTab: View {
                     }
 
                     HardwareSection(sampler: model.hardware)
-                    TaskbarSection()
-                        .environmentObject(model)
                 }
                 .padding(16)
             }
@@ -63,8 +61,6 @@ struct StatusTab: View {
                     .padding(.vertical, 24)
 
                     HardwareSection(sampler: model.hardware)
-                    TaskbarSection()
-                        .environmentObject(model)
                 }
                 .padding(16)
             }
@@ -366,32 +362,4 @@ private struct HelpIfNotEmpty: ViewModifier {
         if text.isEmpty { content } else { content.help(text) }
     }
 }
-// The taskbar widget's master toggle — display-only, default off. The per-stat show/hide
-// checkboxes live in the widget's menu; this card is the on/off. No consent gate (it never
-// launches anything), unlike the hardware row above it.
-struct TaskbarSection: View {
-    @EnvironmentObject var model: AppModel
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            CardTexts(title: "Taskbar widget",
-                      value: model.config.taskbarEnabled ? "on" : "off",
-                      note: model.config.taskbarEnabled
-                          ? "menu bar readout — pick which stats go in the bar in the widget menu"
-                          : "show a live readout in the menu bar (engine + hardware stats)")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.top, 12)
-                .help("A live menu-bar readout of the engine and hardware. Display-only — it never launches macmon or the engine; the hardware stats it shows ride the same module as the hardware card above. Keep a few stats in the bar title and the rest live in the drop-down; you choose which with the \"Show in the bar\" checkboxes in the widget's menu.")
-            HStack(spacing: 8) {
-                Spacer()
-                Toggle("Menu bar", isOn: $model.config.taskbarEnabled)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-        }
-        .cardFace()
-    }
-}

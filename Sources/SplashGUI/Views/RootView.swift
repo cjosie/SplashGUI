@@ -45,9 +45,25 @@ struct SplashGUIApp: App {
         .defaultSize(width: 1240, height: 720)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)
+        .commands {
+            // The standard spot for an update check (owner): right under About in the app
+            // menu. The same check also lives in the ⌘, Settings scene.
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    Task {
+                        await model.appUpdater.check()
+                        presentUpdateCheckResult(model.appUpdater.step, model: model)
+                    }
+                }
+            }
+        }
 
-        // No separate Settings scene: engine-wide options live on the app's own Engine tab —
-        // the tab flow (Engine → Model → Serve) is the single place configuration happens.
+        // The ⌘, Settings scene (resurrected 2026-12-08): engine source + Status settings moved
+        // off the tabs to keep the main window clean. macOS wires the menu item and ⌘, itself.
+        Settings {
+            AppSettingsView()
+                .environmentObject(model)
+        }
     }
 }
 
