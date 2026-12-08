@@ -193,17 +193,20 @@ final class TaskbarController: NSObject {
         for group in TaskbarStat.barGroups {
             // Every cell is exactly TaskbarStat.cellWidth chars — uniform across groups, so the
             // title is one aligned grid no matter which groups are enabled (per-group widths left
-            // cells of different lengths side by side, which read as misaligned).
+            // cells of different lengths side by side, which read as misaligned). A stat whose
+            // data does not exist right now COLLAPSES: its cell is skipped and the remaining
+            // cells shift left (sizeToFit re-fits the item), so the bar only spends space on
+            // readouts that mean something at this moment.
             let w = TaskbarStat.cellWidth
             switch group {
             case let .pair(a, b):
-                let ta = bar.contains(a) ? token(a) : ""
-                let tb = bar.contains(b) ? token(b) : ""
-                if ta.isEmpty && tb.isEmpty { continue }
-                topCells.append(padEnd(ta, w))
-                bottomCells.append(padEnd(tb, w))
+                let showA = bar.contains(a) && hasData(a)
+                let showB = bar.contains(b) && hasData(b)
+                if !showA && !showB { continue }
+                topCells.append(padEnd(showA ? token(a) : String(repeating: " ", count: w), w))
+                bottomCells.append(padEnd(showB ? token(b) : String(repeating: " ", count: w), w))
             case let .single(a):
-                guard bar.contains(a) else { continue }
+                guard bar.contains(a), hasData(a) else { continue }
                 topCells.append(padEnd(token(a), w))
                 bottomCells.append(String(repeating: " ", count: w))
             }
@@ -219,6 +222,20 @@ final class TaskbarController: NSObject {
         let memIndex = (topLine + "\n").utf16.count
         attr.addAttribute(.foregroundColor, value: memPressureColor(), range: NSRange(location: memIndex, length: 1))
         return attr
+    }
+
+    // The collapse rule for one stat, fed from live state — TaskbarStat.hasData owns the logic.
+    private func hasData(_ stat: TaskbarStat) -> Bool {
+        TaskbarStat.hasData(
+            stat,
+            serverReady: model.phase == .ready,
+            statusPresent: model.status != nil,
+            prefillGauge: model.prefillGaugeValue,
+            decodeGauge: model.decodeGaugeValue,
+            currentStageIsPrefill: model.currentStage == .prefill,
+            currentStageIsDecode: model.currentStage == .decode,
+            ttft: model.lastRequestTTFT.map { Int($0) },
+            hardwareSampled: model.hardware.latest != nil)
     }
 
     // Plain (unstyled) token text for a stat in the bar; the dot is colored after assembly.

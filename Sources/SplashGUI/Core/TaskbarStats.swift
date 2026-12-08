@@ -159,4 +159,22 @@ enum TaskbarStat: String, CaseIterable {
     static func parse(_ raw: Set<String>) -> Set<TaskbarStat> {
         Set(raw.compactMap { TaskbarStat(rawValue: $0) })
     }
+
+    // Collapse rule for the menu-bar title: a stat whose data does not exist right now skips its
+    // cell instead of printing idle zeros, so the bar only spends space on readouts that mean
+    // something at this moment. The dropdown always carries every stat's full value regardless.
+    // Pure inputs (the controller feeds them from AppModel/HardwareSampler state) so the harness
+    // drives the same rule the widget runs.
+    static func hasData(_ stat: TaskbarStat, serverReady: Bool, statusPresent: Bool,
+                        prefillGauge: Double?, decodeGauge: Double?, currentStageIsPrefill: Bool,
+                        currentStageIsDecode: Bool, ttft: Int?, hardwareSampled: Bool) -> Bool {
+        if stat.isHardware { return hardwareSampled }
+        switch stat {
+        case .prefill: return serverReady && (currentStageIsPrefill || prefillGauge != nil)
+        case .decode: return serverReady && (currentStageIsDecode || decodeGauge != nil)
+        case .context, .cacheHit, .scheduler: return statusPresent
+        case .ttft: return ttft != nil
+        default: return false   // .status is the light, never a bar cell
+        }
+    }
 }

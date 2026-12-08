@@ -110,16 +110,18 @@ struct MacmonMaxima: Equatable {
 
 @MainActor
 final class HardwareSampler: ObservableObject {
-    // All-time package-power high-water mark, persisted across app launches. Hard per-chip
-    // tables are useless (the same SoC draws wildly different boost power in a 14" laptop vs
-    // a 16" vs a small desktop — different thermal headroom), so the chart axis is LEARNED:
-    // it starts at the session floor and converges to this machine's real ceiling as the
+    // All-time high-water marks, persisted across app launches (power AND hottest sensor). Hard
+    // per-chip tables are useless (the same SoC draws wildly different boost power in a 14" laptop vs
+    // a 16" vs a small desktop — different thermal headroom), so the chart axes are LEARNED:
+    // they start at the session floor and converge to this machine's real ceiling as the
     // user actually runs work. Stored outside config.json — it is machine telemetry, not a
     // user setting, and it must not ride along when someone copies their config to another Mac.
-    struct PeakRecord: Codable { var peakPowerW: Double; var updated: Date }
+    // peakTempC is optional: records written before it existed decode without the key.
+    struct PeakRecord: Codable { var peakPowerW: Double; var peakTempC: Double?; var updated: Date }
 
     static var peakFile: URL { AppPaths.dataDir.appendingPathComponent("hardware-peak.json") }
     private(set) var persistedPeakW: Double?
+    private(set) var persistedPeakTempC: Double?
     enum State: Equatable {
         case stopped
         case starting
@@ -149,15 +151,17 @@ final class HardwareSampler: ObservableObject {
 
     init() {
         if let data = try? Data(contentsOf: Self.peakFile),
-           let rec = try? JSONDecoder().decode(PeakRecord.self, from: data),
-           rec.peakPowerW > 0 {
-            persistedPeakW = rec.peakPowerW
+           let rec = try? JSONDecoder().decode(PeakRecord.self, from: data) {
+            if rec.peakPowerW > 0 { persistedPeakW = rec.peakPowerW }
+            if let t = rec.peakTempC, t > 0 { persistedPeakTempC = t }
         }
     }
 
     // The power axis ceiling source: the better of the persisted all-time mark and the
     // current session (a fresh machine record still sets the scale immediately).
     var axisPowerW: Double { max(maxima.powerW ?? 0, persistedPeakW ?? 0) }
+    // Same rule for the temperature axis.
+    var axisTempC: Double { max(maxima.hottestTempC ?? 0, persistedPeakTempC ?? 0) }
 
     private var process: Process?
     private var readTask: Task<Void, Never>?
@@ -279,9 +283,32 @@ final class HardwareSampler: ObservableObject {
     private func notePowerPeak(_ w: Double) {
         guard w > (persistedPeakW ?? 0) + 0.5 else { return }
         persistedPeakW = w
-        let rec = PeakRecord(peakPowerW: w, updated: Date())
+        savePeaks()
+    }
+
+    // Same threshold logic for temperature: the axis quantizes to 10 °C, so sub-degree moves
+    // are not worth a disk write.
+    private func noteTempPeak(_ t: Double) {
+        guard t > (persistedPeakTempC ?? 0) + 0.5 else { return }
+        persistedPeakTempC = t
+        savePeaks()
+    }
+
+    private func savePeaks() {
+        let rec = PeakRecord(peakPowerW: persistedPeakW ?? 0, peakTempC: persistedPeakTempC,
+                             updated: Date())
         guard let data = try? JSONEncoder().encode(rec) else { return }
         try? data.write(to: Self.peakFile, options: .atomic)
+    }
+
+    // The owner's escape hatch for a derped record (e.g. a sensor glitch that read 256 °C):
+    // drop the persisted maxima AND the session ones so both axes rescale from what is seen
+    // next. The caller restarts sampling right after.
+    func clearPeaks() {
+        persistedPeakW = nil
+        persistedPeakTempC = nil
+        try? FileManager.default.removeItem(at: Self.peakFile)
+        maxima = MacmonMaxima()
     }
 
     private func launch(_ src: MacmonSource) {
@@ -336,6 +363,7 @@ final class HardwareSampler: ObservableObject {
                         sampler.latest = sample
                         sampler.maxima.observe(sample)
                         sampler.notePowerPeak(sample.allPower)
+                        if let hot = sampler.maxima.hottestTempC { sampler.noteTempPeak(hot) }
                         if !sampler.pollDriven { sampler.appendHistory(sample) }
                         if case .starting = sampler.state { sampler.state = .running(src) }
                         return true

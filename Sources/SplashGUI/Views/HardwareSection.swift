@@ -130,6 +130,8 @@ struct HardwareSection: View {
                  """)
         }
         .contextMenu {
+            Button("Clear recorded peaks…") { confirmClearPeaks() }
+                .help("Forget the all-time power and temperature maxima (the chart axes' scale) and this session's peaks, for example after a sensor glitch recorded an impossible reading. The axes rescale from what is measured next.")
             Button("Turn off hardware stats") { model.config.hardwareStatsEnabled = false }
         }
 
@@ -138,7 +140,7 @@ struct HardwareSection: View {
         TimeSeriesChart(samples: sampler.history, defs: [
             .init(name: "Power", color: .yellow,
                   extract: { $0.allPower }, format: { String(format: "%.1f W", $0) },
-                  peakValue: [sampler.maxima.powerW, sampler.persistedPeakW].compactMap { $0 }.max(),
+                  peakValue: sampler.maxima.powerW,
                   fullScale: powerAxis),
             .init(name: "Hottest °C", color: .red,
                   extract: { hottest($0) },
@@ -151,7 +153,7 @@ struct HardwareSection: View {
             .init(name: "GPU", color: .indigo,
                   extract: { $0.gpuScaledRatio }, format: { String(format: "%.0f%%", $0 * 100) },
                   peakValue: sampler.maxima.gpuUtil, fullScale: 1.0),
-        ], helpText: "Rolling 8 min of macmon hardware samples, one per second, continuous; idle time renders too (the flat baseline before a request is the reference line). Power is drawn against a real watt axis: the top is this Mac's LEARNED peak draw rounded up to the next 10 W: the highest package power ever recorded here, remembered across launches (no hard tables: the same chip draws different boost power in different machines). It only ever grows, so the idle baseline sinks toward the floor over the first few heavy runs. CPU/GPU utilization are fixed 0–100 %. Temperature is drawn against its own real axis too: the top is the hottest sensor reading THIS SESSION rounded up to the next 10 °C (floor 20 °C), so a steady 55 °C reads as steady instead of spiking to the ceiling. The legend peak is the all-time power record (session peak for the other lines).")
+        ], helpText: "Rolling 8 min of macmon hardware samples, one per second, continuous; idle time renders too (the flat baseline before a request is the reference line). Power and temperature are drawn against real axes: each top is this Mac's LEARNED peak rounded up to the next 10 W / 10 °C — the highest ever recorded here, remembered across launches (no hard tables: the same chip draws different boost power in different machines). It only ever grows, so the idle baseline sinks toward the floor over the first few heavy runs; a derped record can be forgotten with Clear recorded peaks (the cards' context menu). CPU/GPU utilization are fixed 0–100 %. The legend peak beside each live value is THIS SESSION's peak.")
         }
     }
 
@@ -170,11 +172,24 @@ struct HardwareSection: View {
     private var powerAxis: Double {
         (max(10, sampler.axisPowerW) / 10).rounded(.up) * 10
     }
-    // Temp axis top: the session's hottest sensor reading rounded UP to the next 10 °C, floored
-    // at 20 °C. Session-scoped (maxima reset when sampling restarts) — an all-time record would
-    // pin the axis near the throttle point after one heavy run and flatten every later session.
+    // Temp axis top: the highest EVER recorded hottest-sensor reading (persisted all-time, or
+    // this session if that one runs higher) rounded UP to the next 10 °C, floored at 20 °C.
+    // Same learned-axis rule as power; a derped record is cleared via the cards' context menu.
     private var tempAxis: Double {
-        (max(20, sampler.maxima.hottestTempC ?? 0) / 10).rounded(.up) * 10
+        (max(20, sampler.axisTempC) / 10).rounded(.up) * 10
+    }
+    // The owner's escape hatch for an impossible recorded peak (sensor glitch → 256 °C): confirm,
+    // drop the persisted + session maxima, restart sampling so both axes rescale from what is
+    // measured next. Restarting also clears the session maxima and the chart window.
+    private func confirmClearPeaks() {
+        let alert = NSAlert()
+        alert.messageText = "Clear the recorded peaks?"
+        alert.informativeText = "Forgets the all-time power and temperature maxima (the chart axes' scale) and this session's peaks. The axes rescale from what is measured next; use this when a reading was clearly wrong."
+        alert.addButton(withTitle: "Clear")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        sampler.clearPeaks()
+        if case .running = sampler.state { sampler.start() }
     }
     private func clockNote(_ s: MacmonSample) -> String {
         s.cpuTiers.map { "\($0.label) \($0.freqMhz) MHz" }.joined(separator: " · ")
