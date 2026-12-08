@@ -2772,8 +2772,9 @@ func checkX1Wave2() {
     check("taskbar groups cover every toggleable stat exactly once, lights excluded",
           Set(groupStats) == toggledStats && groupStats.count == toggledStats.count,
           "groups=\(groupStats.count) toggleable=\(toggledStats.count)")
-    check("taskbar groups: GPU leads over the prefill/decode stack, then the owner's pairs",
-          TaskbarStat.barGroups.first == .triple(.gpu, .prefill, .decode)
+    check("taskbar groups: GPU leads its own column; prefill/decode tag-team the next",
+          TaskbarStat.barGroups.first == .single(.gpu)
+            && TaskbarStat.barGroups.contains(.pair(.prefill, .decode))
             && TaskbarStat.barGroups.contains(.pair(.context, .memory))
             && TaskbarStat.barGroups.contains(.pair(.cpu, .power))
             && TaskbarStat.barGroups.contains(.pair(.temp, .fans)),

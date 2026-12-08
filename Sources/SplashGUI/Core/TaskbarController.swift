@@ -204,20 +204,21 @@ final class TaskbarController: NSObject {
                 let showA = bar.contains(a) && hasData(a)
                 let showB = bar.contains(b) && hasData(b)
                 if !showA && !showB { continue }
-                topCells.append(padEnd(showA ? token(a) : blank, w))
-                bottomCells.append(padEnd(showB ? token(b) : blank, w))
-            case let .triple(lead, pre, dec):
-                // GPU on top; prefill/decode share the two rows beneath and SWAP places as the
-                // stage changes (owner's layout): prefill reads on top while it runs, decode takes
-                // the top row when generation starts — both stats stay visible, neither row is
-                // wasted on an impossible pairing. Concurrent prefill+decode (multi-stream) is not
-                // a case the engine presents here; prefill wins the top row if both are somehow set.
-                let showLead = bar.contains(lead) && hasData(lead)
-                let showPre = bar.contains(pre) && hasData(pre)
-                let showDec = bar.contains(dec) && hasData(dec)
-                if !showLead && !showPre && !showDec { continue }
-                topCells.append(padEnd(showPre ? token(pre) : (showLead ? token(lead) : blank), w))
-                bottomCells.append(padEnd(showDec ? token(dec) : blank, w))
+                // The prefill/decode pair TAG-TEAMS by stage (owner): the stat whose stage is
+                // active reads on the top row and the other below, so the live number is where
+                // the eye already is. Other pairs keep declaration order (top = first).
+                let aTop: Bool
+                if a == .prefill || b == .prefill {
+                    aTop = hasData(.prefill)
+                } else {
+                    aTop = true
+                }
+                let topStat = aTop ? a : b
+                let bottomStat = aTop ? b : a
+                let topShow = aTop ? showA : showB
+                let bottomShow = aTop ? showB : showA
+                topCells.append(padEnd(topShow ? token(topStat) : blank, w))
+                bottomCells.append(padEnd(bottomShow ? token(bottomStat) : blank, w))
             case let .single(a):
                 guard bar.contains(a), hasData(a) else { continue }
                 topCells.append(padEnd(token(a), w))
