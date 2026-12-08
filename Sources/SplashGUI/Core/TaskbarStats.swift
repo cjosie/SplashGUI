@@ -52,16 +52,15 @@ enum TaskbarStat: String, CaseIterable {
     }
 
     // One-letter prefix for the compact menu-bar title (the dropdown uses the full `label`).
-    // EVERY stat carries one — including unit-suffixed ones — because the title is a uniform
-    // grid: prefix column 1, right-aligned numeric field, unit hugging the right edge. Mixed
-    // prefixed/unitless stats could not share column positions (owner UAT: "different character
-    // length fields mis-aligning things"). Letters are unique across the stat set; `status`
-    // renders as a colored dot instead.
+    // The title is a uniform grid: prefix column 1, right-aligned numeric field, unit hugging
+    // the right edge. Letters are unique across the stat set; `status` renders as a colored dot
+    // instead. Prefill/decode carry NO letter (owner): their `tk/s` unit already names them, and
+    // the two rows never show live values at once, so position identifies the stage.
     var barLabel: String {
         switch self {
         case .status: return ""
-        case .prefill: return "P"
-        case .decode: return "D"
+        case .prefill: return ""
+        case .decode: return ""
         case .context: return "X"
         case .ttft: return "Q"      // Q for latency; T belongs to temp (owner)
         case .scheduler: return "S"
@@ -76,22 +75,17 @@ enum TaskbarStat: String, CaseIterable {
     }
 
     // A "Show in the bar" unit: either a stacked pair (two stats sharing one cell across the
-    // two rows), a single stat, or the prefill/decode-over-GPU stack (owner's leading column).
-    // This is the toggle granularity the menu offers — one checkbox per group, not per stat — so
-    // the menu stays short as the stat count grows. Toggling a group adds or removes all of its
-    // stats together.
+    // two rows) or a single stat. This is the toggle granularity the menu offers — one checkbox
+    // per group, not per stat — so the menu stays short as the stat count grows. Toggling a
+    // group adds or removes all of its stats together.
     enum Group: Equatable {
         case pair(TaskbarStat, TaskbarStat)
         case single(TaskbarStat)
-        // The leading column: prefill/decode TAG-TEAM the top row by stage (the row the engine
-        // indicator lives in), GPU reads on the bottom row — one cell, three stats, one toggle.
-        case pdStack
 
         var stats: [TaskbarStat] {
             switch self {
             case let .pair(a, b): return [a, b]
             case let .single(a): return [a]
-            case .pdStack: return [.prefill, .decode, .gpu]
             }
         }
         // Menu label for the group's checkbox.
@@ -99,21 +93,21 @@ enum TaskbarStat: String, CaseIterable {
             switch self {
             case let .pair(a, b): return "\(a.label) / \(b.label)"
             case let .single(a): return a.label
-            case .pdStack: return "Prefill / Decode / GPU"
             }
         }
     }
 
     // The bar's groups in left-to-right order (the two lights are always furthest left, so this
-    // list starts immediately to their right). The pdStack leads: prefill/decode swap the top
-    // row by stage with a "P/D" placeholder while idle, GPU reads beneath — one column for the
-    // whole LLM story (owner). context/memory pairs the model's working set with the machine's
-    // RAM; temp/fans pair heat with its cooling response.
+    // list starts immediately to their right). Prefill/decode is an ordinary pair — prefill on
+    // top, decode below (owner, superseding the tag-team stack). context/memory pairs the model's
+    // working set with the machine's RAM; cpu/gpu pair the two utilisation readouts; power/temp
+    // pair consumption with heat. Fans ride alone right after them and are hidden by default.
     static let barGroups: [Group] = [
-        .pdStack,
+        .pair(.prefill, .decode),
         .pair(.context, .memory),
-        .pair(.cpu, .power),
-        .pair(.temp, .fans),
+        .pair(.cpu, .gpu),
+        .pair(.power, .temp),
+        .single(.fans),
         .single(.scheduler),
         .single(.ttft),
         .single(.cacheHit),
@@ -124,7 +118,7 @@ enum TaskbarStat: String, CaseIterable {
     // right edge — so columns line up across rows AND across groups whatever is enabled. A
     // per-group width table (the previous design) still left cells of different lengths side by
     // side, which read as misaligned even when each cell padded consistently.
-    // 7, not 8: the widest cell (power, "W 99.9W") is exactly 6 chars, so 7 leaves one pad
+    // 7, not 8: the widest cell (power, "W 99.9") is exactly 6 chars, so 7 leaves one pad
     // space per cell — at 8 the trailing padding read as a ~4-char gap between entries (owner).
     static let cellWidth = 7
 
@@ -136,7 +130,10 @@ enum TaskbarStat: String, CaseIterable {
     var numericField: Int {
         switch self {
         case .prefill, .decode, .context, .ttft, .scheduler, .cacheHit: return 3
-        case .power: return 4      // "99.9" (one digit wider at 100 W)
+        // Power carries no unit suffix (owner: the "W" prefix already marks watts — a trailing
+        // "W" repeated the marker). The field is 5 wide so the right-aligned value keeps one
+        // pad space after the prefix at full width: "W 99.9".
+        case .power: return 5      // " 99.9" — space + one digit wider at 100 W
         case .cpu, .gpu, .temp: return 3
         case .fans: return 3
         case .memory: return 3
@@ -146,12 +143,12 @@ enum TaskbarStat: String, CaseIterable {
 
     var unit: String {
         switch self {
+        case .prefill, .decode: return "tk/s"
         case .context: return "K"
         case .ttft: return "ms"
         case .cacheHit: return "%"
-        case .power: return "W"
         case .cpu, .gpu: return "%"
-        case .temp: return "°"
+        case .temp: return "°C"   // owner: the C suffix lines the cell's right edge up with power's value above
         case .memory: return "G"
         default: return ""
         }
@@ -159,7 +156,8 @@ enum TaskbarStat: String, CaseIterable {
 
     // The stats that start out in the menu-bar title. A deliberately small set — the bar can only
     // hold a few before macOS hides it for being too wide; everything else lives in the drop-down.
-    // The two lights (serve + memory pressure) are always shown and are not part of this set.
+    // Fans are hidden by default (owner). The two lights (serve + memory pressure) are always
+    // shown and are not part of this set.
     static var defaultBar: Set<TaskbarStat> { [.power, .temp] }
 
     // Ids in a stored set, filtered to known stats — a config written by a future build with

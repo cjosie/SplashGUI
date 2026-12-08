@@ -200,26 +200,23 @@ final class TaskbarController: NSObject {
             let w = TaskbarStat.cellWidth
             let blank = String(repeating: " ", count: w)
             switch group {
-            case .pdStack:
-                // The leading column (owner): prefill/decode TAG-TEAM the top row by stage — the
-                // row the engine indicator lives in — and GPU reads on the bottom. While no stage
-                // is active the top row holds a "P/D" placeholder that shuffles to real values as
-                // requests arrive. The cell collapses only when nothing in it can render at all.
-                guard bar.contains(.prefill) || bar.contains(.decode) || bar.contains(.gpu)
-                else { continue }
-                let showPre = hasData(.prefill)
-                let showDec = hasData(.decode)
-                let showGpu = hasData(.gpu)
-                if !showPre && !showDec && !showGpu { continue }
-                let top = showPre ? token(.prefill) : (showDec ? token(.decode) : "P/D")
-                topCells.append(padEnd(top, w))
-                bottomCells.append(padEnd(showGpu ? token(.gpu) : blank, w))
             case let .pair(a, b):
+                // The prefill/decode pair never collapses while enabled (owner): an idle row
+                // reads its stat's name ("Prefill"/"Decode") and swaps to the live token when
+                // the stage has data. Every other pair collapses when neither stat has data.
+                let named = a == .prefill && b == .decode
                 let showA = bar.contains(a) && hasData(a)
                 let showB = bar.contains(b) && hasData(b)
-                if !showA && !showB { continue }
-                topCells.append(padEnd(showA ? token(a) : blank, w))
-                bottomCells.append(padEnd(showB ? token(b) : blank, w))
+                if named {
+                    guard bar.contains(a) || bar.contains(b) else { continue }
+                } else if !showA && !showB {
+                    continue
+                }
+                // Placeholders are lowercased for the bar only (owner: words in long form read
+                // as shouting in uppercase; acronyms/units are fine either way). The dropdown
+                // keeps the title-case labels.
+                topCells.append(padEnd(showA ? token(a) : (named ? a.label.lowercased() : blank), w))
+                bottomCells.append(padEnd(showB ? token(b) : (named ? b.label.lowercased() : blank), w))
             case let .single(a):
                 guard bar.contains(a), hasData(a) else { continue }
                 topCells.append(padEnd(token(a), w))
@@ -260,10 +257,11 @@ final class TaskbarController: NSObject {
     private func token(_ stat: TaskbarStat) -> String {
         if stat == .status { return "●" }
         var value = barValue(for: stat)
-        // The field is the grid's alignment unit: a value longer than it (1000+ tok/s decode,
-        // 1000+ ms TTFT) is compacted so EVERY cell keeps its columns — the dropdown carries
-        // full precision for anything not in the bar.
-        if stat == .decode, let tps = Int(value), tps >= 1000 {
+        // The field is the grid's alignment unit: a value longer than it (1000+ tok/s — now
+        // prefixed AND unit-suffixed, so both stages compact — 1000+ ms TTFT) is compacted so
+        // EVERY cell keeps its columns; the dropdown carries full precision for anything not in
+        // the bar.
+        if stat == .prefill || stat == .decode, let tps = Int(value), tps >= 1000 {
             value = String(format: "%.1fk", Double(tps) / 1000)
         }
         if stat == .ttft, let ms = Int(value), ms >= 1000 { value = "999" }

@@ -2764,36 +2764,45 @@ func checkX1Wave2() {
             && TaskbarStat.memory.barLabel == "R"
             && TaskbarStat.parse(["memory"]) == [.memory]
             && !TaskbarStat.defaultBar.contains(.memory))
+    check("taskbar fans hidden by default (owner)",
+          !TaskbarStat.defaultBar.contains(.fans))
     // Groups are the menu's toggle units: every stat except the always-on serve light appears in
-    // exactly one group, context/memory leads (leftmost, beside the lights), and the known pairs
-    // are paired.
+    // exactly one group, prefill/decode leads (leftmost, beside the lights) as an ordinary pair,
+    // and the owner's pairs are paired.
     let groupStats = TaskbarStat.barGroups.flatMap { $0.stats }
     let toggledStats = Set(TaskbarStat.allCases).subtracting([.status])
     check("taskbar groups cover every toggleable stat exactly once, lights excluded",
           Set(groupStats) == toggledStats && groupStats.count == toggledStats.count,
           "groups=\(groupStats.count) toggleable=\(toggledStats.count)")
-    check("taskbar groups: the pdStack leads (P/D tag-team over GPU), then the owner's pairs",
-          TaskbarStat.barGroups.first == .pdStack
+    check("taskbar groups: P/D pair leads (prefill top), then context/memory, cpu/gpu, power/temp",
+          TaskbarStat.barGroups.first == .pair(.prefill, .decode)
             && TaskbarStat.barGroups.contains(.pair(.context, .memory))
-            && TaskbarStat.barGroups.contains(.pair(.cpu, .power))
-            && TaskbarStat.barGroups.contains(.pair(.temp, .fans)),
+            && TaskbarStat.barGroups.contains(.pair(.cpu, .gpu))
+            && TaskbarStat.barGroups.contains(.pair(.power, .temp)),
           "first=\(TaskbarStat.barGroups.first.map { $0.title } ?? "nil")")
     check("taskbar prefixes: temp is T, ttft is Q (owner)",
           TaskbarStat.temp.barLabel == "T" && TaskbarStat.ttft.barLabel == "Q")
+    check("taskbar pd cells: no prefix letter, tk/s unit names them (owner)",
+          TaskbarStat.prefill.barLabel == "" && TaskbarStat.decode.barLabel == ""
+            && TaskbarStat.prefill.unit == "tk/s" && TaskbarStat.decode.unit == "tk/s")
     // Uniform title grid: every stat's cell (prefix + right-aligned numeric field + unit) must
     // fit inside cellWidth, and the one-letter prefixes must be unique — a shared letter makes
-    // two stats read alike in the bar. The controller pads each cell to cellWidth so all numeric
-    // columns land on the same character position whatever groups are enabled.
+    // two stats read alike in the bar. Prefill/decode carry no letter (their tk/s unit names
+    // them). The controller pads each cell to cellWidth so all numeric columns land on the same
+    // character position whatever groups are enabled.
     check("taskbar grid: every stat's cell fits cellWidth, prefixes unique",
           TaskbarStat.allCases.filter { $0 != .status }.allSatisfy {
-              1 + $0.numericField + $0.unit.count <= TaskbarStat.cellWidth
+              $0.barLabel.count + $0.numericField + $0.unit.count <= TaskbarStat.cellWidth
           }
-            && Set(TaskbarStat.allCases.filter { $0 != .status }.map { $0.barLabel }).count == 12,
+            && Set(TaskbarStat.allCases.filter { $0 != .status && !$0.barLabel.isEmpty }
+                    .map { $0.barLabel }).count == 10,
           "cellWidth=\(TaskbarStat.cellWidth)")
-    check("taskbar grid: numeric fields are 3 except power's 4",
+    check("taskbar grid: numeric fields are 3 except power's 5 (prefix-marked, no suffix)",
           TaskbarStat.allCases.filter { $0 != .status && $0 != .power }
               .allSatisfy { $0.numericField == 3 }
-            && TaskbarStat.power.numericField == 4)
+            && TaskbarStat.power.numericField == 5
+            && TaskbarStat.power.unit == ""
+            && TaskbarStat.power.barLabel == "W")
     // Collapse rule: a stat with no data right now skips its bar cell (the dropdown keeps it).
     func has(_ s: TaskbarStat, serverReady: Bool = false, status: Bool = false,
              isPre: Bool = false, isDec: Bool = false,
