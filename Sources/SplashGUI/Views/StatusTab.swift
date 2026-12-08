@@ -42,7 +42,11 @@ struct StatusTab: View {
 
                 HardwareSection(sampler: model.hardware)
             }
-            .padding(16)
+            // No bottom padding (owner's scrollbar nit): trailing padding inside the scroll
+            // content extends the scrollable range, so a page whose values all fit still grew
+            // a 16pt dead-space scroller. The top/side padding stays; at typical window sizes
+            // the page now ends exactly at the viewport.
+            .padding(.horizontal, 16).padding(.top, 16)
         }
     }
 
