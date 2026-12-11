@@ -2,9 +2,9 @@ import AppKit
 
 // Menu bar readout (the taskbar widget): an NSStatusItem whose title shows a compact token for
 // each stat kept in the bar, and whose drop-down pairs that title with a fixed two-column
-// readout dashboard (engine stats left, hardware stats right) plus the bar toggles. Pure display
-// — the widget reads AppModel's @Published state and HardwareSampler's latest sample and can
-// never launch or install macmon (hardware consent stays on the Status tab).
+// readout dashboard (engine stats left, hardware + config rows right) plus the bar toggles.
+// Pure display — the widget reads AppModel's @Published state and HardwareSampler's latest
+// sample and can never launch or install macmon (hardware consent stays on the Status tab).
 //
 // Lifecycle: created in AppModel.init (inert in the headless harness, where NSApp is nil),
 // shown when config.taskbarEnabled is true, destroyed on toggle-off and at quit. The menu
@@ -330,9 +330,16 @@ final class TaskbarController: NSObject {
         // and does not jitter as values change.
         statusItem?.button?.sizeToFit()
 
-        // The engine's name is Splash (owner) — SplashGUI is the app wrapping it.
+        // The engine's name is Splash (owner) — SplashGUI is the app wrapping it. The served
+        // address rides on this line (owner): on the status line a long model name widens the
+        // menu past the screen and pushes the address off its end.
         let version = model.engineVersion ?? "not installed"
-        headerView?.setLines(["Splash · engine \(version)"])
+        var header = "Splash · engine \(version)"
+        if let launched = model.launchedRunConfig {
+            let host = MachineInfo.effectiveHost(lanEnabled: launched.lanAccess)
+            header += " · \(host):\(launched.port)"
+        }
+        headerView?.setLines([header])
         statusView?.setLines([statusLine()])
 
         let running = model.phase == .ready || model.phase == .starting || model.phase == .stopping
@@ -481,11 +488,9 @@ final class TaskbarController: NSObject {
     private func statusLine() -> String {
         switch model.phase {
         case .ready:
+            // The served address moved to the header line (owner) — here a long model name
+            // pushes it off the menu's width.
             let m = model.effectiveModel ?? model.effectiveModelID
-            if let launched = model.launchedRunConfig {
-                let host = MachineInfo.effectiveHost(lanEnabled: launched.lanAccess)
-                return "Ready · \(m) · \(host):\(launched.port)"
-            }
             return "Ready · \(m)"
         case .starting: return "Starting…"
         case .stopping: return "Stopping…"
@@ -501,8 +506,9 @@ final class TaskbarController: NSObject {
         }
     }
 
-    // The readout grid's two columns (owner): engine-side stats left, hardware stats right.
-    // Every line is "Label — values"; missing data reads "–".
+    // The readout grid's two columns (owner): engine-side stats left, hardware stats right
+    // plus the config rows that fill the right column's empty slots. Every line is
+    // "Label — values"; missing data reads "–".
     private func readoutLeft() -> [String] {
         var lines: [String] = []
         if let ms = model.lastRequestTTFT {
@@ -554,7 +560,7 @@ final class TaskbarController: NSObject {
     private func readoutRight() -> [String] {
         guard let s = model.hardware.latest else {
             let st = hardwareState()
-            return ["Power · \(st)", "CPU · \(st)", "GPU · \(st)", "Temps · \(st)"]
+            return ["Power · \(st)", "CPU · \(st)", "GPU · \(st)", "Temps · \(st)"] + configRows()
         }
         var lines: [String] = []
         // ANE dropped (owner: never seen it report wattage) — CPU, GPU, and the SMC system total.
@@ -570,7 +576,19 @@ final class TaskbarController: NSObject {
         if let g = s.temp.gpuTempAvg { temps += " · GPU \(Int(g))°" }
         if let fan = s.fans?.first { temps += " · fan \(fan.rpm) rpm" }
         lines.append(temps)
-        return lines
+        return lines + configRows()
+    }
+
+    // The right column's two empty slots (owner): the configured max context and the logging
+    // scope. AppModel state, not macmon — both read the same with hardware sampling off.
+    private func configRows() -> [String] {
+        let logging: String
+        if !model.config.loggingEnabled {
+            logging = "off"
+        } else {
+            logging = model.config.loggingLanClients ? "local + LAN" : "local-only"
+        }
+        return ["Max context · \(model.config.run.maxContext)", "Logging · \(logging)"]
     }
 
     // Raw value for the menu-bar title — NO padding and NO unit suffix here: the controller lays
