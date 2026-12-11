@@ -14,6 +14,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp .build/release/SplashGUI "$APP/Contents/MacOS/SplashGUI"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 
 if [[ " $* " == *" --release "* ]]; then
   : "${SIGN_IDENTITY:?set SIGN_IDENTITY to your Developer ID Application identity}"

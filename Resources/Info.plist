@@ -6,6 +6,8 @@
 	<string>SplashGUI</string>
 	<key>CFBundleExecutable</key>
 	<string>SplashGUI</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.splashgui.app</string>
 	<key>CFBundleName</key>
