@@ -737,8 +737,8 @@ final class AppModel: ObservableObject {
     }
 
     // Which arch memory knobs the Model tab shows for the selected model (state = recurrent_state,
-    // which gates the two state-precision pickers).
-    var memoryKnobs: (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool) {
+    // which gates the two state-precision pickers; nvfp4 gates the KV picker's NVFP4 segment).
+    var memoryKnobs: (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool, nvfp4: Bool) {
         CatalogModel.memoryKnobs(forID: config.run.modelID)
     }
 

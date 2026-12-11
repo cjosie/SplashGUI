@@ -105,6 +105,7 @@ struct StockImport {
                 }
             case "--announce-served-name" where value == "true": out.run.announceServedName = true; changes.append("report served name")
             case "--ple-memory": out.run.pleMemory = value; changes.append("PLE memory → \(value)")
+            case "--ple-file-cache" where value == "true": out.run.pleFileCache = true; changes.append("PLE file cache on")
             case "--expert-memory": out.run.expertMemory = value; changes.append("expert memory → \(value)")
             case "--sparse-kv-memory": out.run.sparseKvMemory = value; changes.append("sparse-KV memory → \(value)")
             case "--no-webui" where value == "true": out.run.showWebUI = false; changes.append("built-in web chat off")

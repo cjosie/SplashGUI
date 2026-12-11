@@ -12,8 +12,11 @@ import Foundation
 // static var written from two threads at once can crash the app.
 enum EngineFacts {
     // `state` = recurrent_state: the model has GDN state, which --state-format and
-    // --cached-states act on (serve_options.py needs=).
-    typealias Knobs = (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool)
+    // --cached-states act on (serve_options.py needs=). `nvfp4` = the family takes
+    // --kv-format nvfp4 (the 4-bit KV it was trained with), reported as the family's
+    // kv_formats list since engine 1.8.0 — an older engine's report lacks the key and
+    // reads false, which is right: that engine refuses the value.
+    typealias Knobs = (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool, nvfp4: Bool)
 
     private static let fm = FileManager.default
 
@@ -54,10 +57,12 @@ enum EngineFacts {
         else { return [:] }
         var result: [String: Knobs] = [:]
         for (family, f) in obj {
+            let kvFormats = f["kv_formats"] as? [String] ?? []
             result[family] = (ple: f["ple_table"] as? Bool ?? false,
                               expert: f["experts"] as? Bool ?? false,
                               sparseKv: f["sparse_kv"] as? Bool ?? false,
-                              state: f["recurrent_state"] as? Bool ?? false)
+                              state: f["recurrent_state"] as? Bool ?? false,
+                              nvfp4: kvFormats.contains("nvfp4"))
         }
         return result
     }

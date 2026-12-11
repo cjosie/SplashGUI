@@ -28,7 +28,7 @@ func runTests() {
     check("old config decodes — typed values survived",
           cfg.run.maxContext == "100K" && cfg.sampling.temperature == 0.23,
           "\(cfg.run.maxContext) / \(cfg.sampling.temperature)")
-    check("schemaVersion migrated to 12", cfg.run.schemaVersion == 12, "\(cfg.run.schemaVersion ?? -1)")
+    check("schemaVersion migrated to 13", cfg.run.schemaVersion == 13, "\(cfg.run.schemaVersion ?? -1)")
     let brew = EngineInstaller.externalEngineVersion()
     check("schema 7 prefers a Homebrew engine when one is installed",
           brew == nil ? cfg.engineMode == .pinned : cfg.engineMode == .homebrew,
@@ -56,7 +56,7 @@ func runTests() {
     v7.run.thinkingTokenBudget = "16384"
     v7.run.verifyRowsAll = true
     ConfigStore.migrate(&v7)
-    check("v7 config migrates through to schema 12", v7.run.schemaVersion == 12, "\(v7.run.schemaVersion ?? -1)")
+    check("v7 config migrates through to schema 13", v7.run.schemaVersion == 13, "\(v7.run.schemaVersion ?? -1)")
     check("v8 seeds a profile with the current model's live knobs",
           v7.modelProfiles[A]?.pleMemory == "2G"
             && v7.modelProfiles[A]?.expertMemory == "16G"
@@ -90,7 +90,7 @@ func runTests() {
     v8.run.allowedHosts = ["host.docker.internal"]
     v8.run.apiKey = "s3cret"
     ConfigStore.migrate(&v8)
-    check("v8 config migrates through to schema 12", v8.run.schemaVersion == 12, "\(v8.run.schemaVersion ?? -1)")
+    check("v8 config migrates through to schema 13", v8.run.schemaVersion == 13, "\(v8.run.schemaVersion ?? -1)")
     check("v8→v9 preserves already-set additive fields", v8.run.allowedHosts == ["host.docker.internal"]
           && v8.run.apiKey == "s3cret", v8.run.allowedHosts.joined(separator: ","))
 
@@ -102,7 +102,7 @@ func runTests() {
     v9.run.reasoningEffortOverride = "high"
     v9.run.samplingDefaults = ["temperature=0.7"]
     ConfigStore.migrate(&v9)
-    check("v9 config migrates to schema 12", v9.run.schemaVersion == 12, "\(v9.run.schemaVersion ?? -1)")
+    check("v9 config migrates to schema 13", v9.run.schemaVersion == 13, "\(v9.run.schemaVersion ?? -1)")
     check("v9→v10 preserves already-set additive fields and defaults the rest",
           v9.run.reasoningEffortOverride == "high" && v9.run.samplingDefaults == ["temperature=0.7"]
             && v9.run.weights == "original" && v9.run.stateFormat == "fp32"
@@ -117,7 +117,7 @@ func runTests() {
     v10.run.modelID = A
     v10.run.weights = "auto"
     ConfigStore.migrate(&v10)
-    check("v10 config migrates to schema 12", v10.run.schemaVersion == 12, "\(v10.run.schemaVersion ?? -1)")
+    check("v10 config migrates to schema 13", v10.run.schemaVersion == 13, "\(v10.run.schemaVersion ?? -1)")
     check("v10→v11 preserves set fields and defaults the two new ones",
           v10.run.weights == "auto" && v10.run.strictThinking == false
             && v10.run.loopAdapter.isEmpty, v10.run.loopAdapter)
@@ -227,7 +227,7 @@ func runTests() {
           "\(reread.modelProfiles[B]?.sampling.temperature ?? -1)")
     check("typed temp 0.55 survives a save", reread.sampling.temperature == 0.55,
           "\(reread.sampling.temperature)")
-    check("schemaVersion stays 12", reread.run.schemaVersion == 12)
+    check("schemaVersion stays 13", reread.run.schemaVersion == 13)
     // startOnLaunch is absent from this v2 fixture — the tolerant decoder must default it
     // false, not throw the whole config back to factory (the Codable missing-key trap).
     check("startOnLaunch defaults false when the key is absent", reread.startOnLaunch == false)
@@ -415,6 +415,46 @@ func runTests() {
     check("launch clear drops the schema-11 fields for a family that lacks the fact",
           clr.strictThinking == false && clr.loopAdapter.isEmpty,
           "\(clr.strictThinking) \(clr.loopAdapter)")
+    // Schema 13 (engine 1.8.0): --ple-file-cache rides the profile behind the ple_table gate,
+    // and --kv-format gains nvfp4 for Qwen4-35B-A3B alone (the engine's families report carries
+    // it as kv_formats since 1.8.0; curated on the rows, drift-guarded when the engine reports).
+    var s13 = RunConfig()
+    s13.pleFileCache = true
+    s13.kvFormat = "nvfp4"
+    let s13Args = SplashServer.buildArguments(for: s13)
+    check("PLE file cache reaches the engine when on", s13Args.contains("--ple-file-cache"),
+          s13Args.joined(separator: " "))
+    check("kv-format nvfp4 reaches the engine", flagValue(s13Args, "--kv-format") == "nvfp4",
+          s13Args.joined(separator: " "))
+    let s13Defaults = SplashServer.buildArguments(for: RunConfig())
+    check("schema-13 flags stay off the command line by default",
+          !s13Defaults.contains("--ple-file-cache"), s13Defaults.joined(separator: " "))
+    let preS13 = #"{"run":{"port":8124,"modelID":"someone/Model:x"}}"#
+    if let p13d = preS13.data(using: .utf8),
+       let p13 = try? JSONDecoder().decode(AppConfig.self, from: p13d) {
+        check("schema-13 fields absent decode defaulted without losing the config",
+              p13.run.pleFileCache == false && p13.run.port == 8124)
+    } else {
+        check("schema-13 fields absent decode defaulted without losing the config", false, "decoder threw")
+    }
+    var s13cfg = AppConfig()
+    s13cfg.run.pleFileCache = true
+    if let s13e = try? JSONEncoder().encode(s13cfg),
+       let s13back = try? JSONDecoder().decode(AppConfig.self, from: s13e) {
+        check("schema-13 fields round-trip through a save", s13back.run.pleFileCache)
+    } else {
+        check("schema-13 fields round-trip through a save", false, "encode/decode threw")
+    }
+    let nvfp4Rows = CatalogModel.catalog.filter { $0.supportsNvfp4 }.map(\.id)
+    check("only the Qwen4-35B-A3B rows claim nvfp4",
+          Set(nvfp4Rows) == ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", "mlx-community/Qwen4-35B-A3B-4bit"],
+          "\(nvfp4Rows)")
+    var clr13 = RunConfig()
+    clr13.modelID = "unsloth/flint-GGUF:UD-Q4_K_XL"
+    clr13.kvFormat = "nvfp4"
+    clr13.clearingUnsupportedMemoryKnobs(forModelID: clr13.modelID)
+    check("launch clear drops a stale nvfp4 for a family that lacks it", clr13.kvFormat == "auto",
+          clr13.kvFormat)
     var key = RunConfig()
     key.apiKey = "s3cret"
     check("api key never appears in argv (secret → env)",
@@ -795,7 +835,7 @@ func runTests() {
             check("all-auto schema 5 migrates to Auto on", migrated.run.auto == true)
             check("all-auto migration leaves KV at auto",
                   migrated.run.kvFormat == "auto", migrated.run.kvFormat)
-            check("all-auto migration lands on schema 12", migrated.run.schemaVersion == 12)
+            check("all-auto migration lands on schema 13", migrated.run.schemaVersion == 13)
         } else {
             check("all-auto schema 5 migrates to Auto on", false, "fixture write failed")
         }
@@ -1229,6 +1269,11 @@ func runTests() {
             if entry.supportsPleMemory != (f["ple_table"] as? Bool ?? false) { bad.append("ple") }
             if entry.supportsSparseKvMemory != (f["sparse_kv"] as? Bool ?? false) { bad.append("sparseKv") }
             if entry.supportsRecurrentState != (f["recurrent_state"] as? Bool ?? false) { bad.append("state") }
+            // kv_formats arrived with engine 1.8.0; a pre-1.8.0 report lacks the key and there
+            // is no fact to check against — skip the assertion rather than fail it.
+            if let formats = f["kv_formats"] as? [String] {
+                if entry.supportsNvfp4 != formats.contains("nvfp4") { bad.append("nvfp4") }
+            }
             return bad.isEmpty ? nil : "\(entry.id): \(bad.joined(separator: ",")) != engine \(entry.family)"
         }
         check("catalog memory-knob facts match the engine's families report",
@@ -2656,7 +2701,7 @@ func checkX1Wave2() {
         check("M10 keyless config decodes with schemaVersion nil",
               cfg.run.schemaVersion == nil, "\(cfg.run.schemaVersion ?? -1)")
         ConfigStore.migrate(&cfg)
-        check("M10 keyless config migrates 1→12", cfg.run.schemaVersion == 12,
+        check("M10 keyless config migrates 1→13", cfg.run.schemaVersion == 13,
               "\(cfg.run.schemaVersion ?? -1)")
         check("M10 v2 ran: the int8 KV pick no longer survives", cfg.run.kvFormat != "int8",
               cfg.run.kvFormat)
@@ -2679,33 +2724,33 @@ func checkX1Wave2() {
     ]]),
        var cfg5 = try? JSONDecoder().decode(AppConfig.self, from: d5) {
         ConfigStore.migrate(&cfg5)
-        check("M10 schema 5 migrates to Auto on and schema 11",
+        check("M10 schema 5 migrates to Auto on and schema 13",
               cfg5.run.auto == true && cfg5.run.kvFormat == "auto"
-                && cfg5.run.schemaVersion == 12,
+                && cfg5.run.schemaVersion == 13,
               "auto=\(cfg5.run.auto) kv=\(cfg5.run.kvFormat) v=\(cfg5.run.schemaVersion ?? -1)")
     } else {
         check("M10 schema 5 fixture decodes", false, "encode/decode threw")
     }
-    // Key present at 11 → migrates to 12 (taskbar step), values untouched.
+    // Key present at 11 → migrates through 12 (taskbar) to 13 (engine 1.8.0), values untouched.
     if let d11 = try? JSONSerialization.data(withJSONObject: ["run": [
         "schemaVersion": 11, "modelID": "someone/Model:x",
         "maxContext": "64K", "kvFormat": "bf16", "maxCacheDisk": "10G",
     ]]),
        var cfg11 = try? JSONDecoder().decode(AppConfig.self, from: d11) {
         ConfigStore.migrate(&cfg11)
-        check("M10 schema 11 config migrates to 12 untouched",
-              cfg11.run.schemaVersion == 12 && cfg11.run.kvFormat == "bf16"
+        check("M10 schema 11 config migrates to 13 untouched",
+              cfg11.run.schemaVersion == 13 && cfg11.run.kvFormat == "bf16"
                 && cfg11.run.maxCacheDisk == "10G" && cfg11.run.auto == true
                 && cfg11.modelProfiles.isEmpty,
               "v=\(cfg11.run.schemaVersion ?? -1) kv=\(cfg11.run.kvFormat)")
     } else {
         check("M10 schema 11 fixture decodes", false, "encode/decode threw")
     }
-    // A freshly constructed config (nil) migrates 1→11, so the first save writes 11.
+    // A freshly constructed config (nil) migrates 1→13, so the first save writes 13.
     var fresh = AppConfig()
     check("M10 a fresh config starts keyless", fresh.run.schemaVersion == nil)
     ConfigStore.migrate(&fresh)
-    check("M10 a fresh config migrates 1→12", fresh.run.schemaVersion == 12,
+    check("M10 a fresh config migrates 1→13", fresh.run.schemaVersion == 13,
           "\(fresh.run.schemaVersion ?? -1)")
 
     // L11: a save failure sets lastSaveError; a good save clears it.

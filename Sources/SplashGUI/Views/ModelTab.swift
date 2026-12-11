@@ -93,12 +93,17 @@ struct ModelTab: View {
                 Picker("KV cache", selection: kvSelection) {
                     Text("BF16").tag("bf16")
                     Text("INT8").tag("int8")
+                    // NVFP4 only where the family was trained with it (Qwen4-35B-A3B alone at
+                    // the 1.8.0 pin; the engine refuses the value elsewhere).
+                    if model.memoryKnobs.nvfp4 {
+                        Text("NVFP4").tag("nvfp4")
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
                 .disabled(model.config.run.auto)
-                .help("KV cache precision. BF16 is fastest at long contexts and exact; INT8 halves KV memory for RAM-constrained machines, but slows decode at depth and can cost accuracy (4-bit KV exists in Splash but is not offered here). With Auto on, the app picks BF16 and only drops to INT8 when BF16 would leave under a 32K window. Restart to apply.")
+                .help("KV cache precision. BF16 is fastest at long contexts and exact; INT8 halves KV memory for RAM-constrained machines, but slows decode at depth and can cost accuracy. NVFP4 (Qwen4-35B-A3B alone) stores the 4-bit KV the model was trained with in about 0.58× INT8's memory. With Auto on, the app picks BF16 and only drops to INT8 when BF16 would leave under a 32K window. Restart to apply.")
             }
             // Schema-10 model-shape pickers. Each shows the engine's own default as the first
             // segment; at that value nothing is passed on the command line.
@@ -118,7 +123,7 @@ struct ModelTab: View {
                     .help("Storage precision of the SSD-cached recurrent states (serve --cached-states). int8 takes about a quarter of an fp32 state, and a restored state can differ at near ties; exact keeps the Recurrent state format's own, so a restore is bit-for-bit. Restart to apply.")
             }
             pickerRow("Activations", $model.config.run.activations, options: [("engine default", ""), ("auto", "auto"), ("bf16", "bf16")])
-                .help("Activation precision (serve --activations). engine default: the model's own, bf16 for Inkling-2, auto for every other model, where auto rounds activations to 8 bits on the GPUs that multiply twice as fast that way (M5 and later). bf16 keeps every activation bf16, for evaluations and bf16 parity. Restart to apply.")
+                .help("Activation precision (serve --activations). engine default: the model's own, bf16 for Inkling-2 and Qwen4-35B-A3B, auto for every other model, where auto rounds activations to 8 bits on the GPUs that multiply twice as fast that way (M5 and later). bf16 keeps every activation bf16, for evaluations and bf16 parity. Restart to apply.")
             LabeledField("Thinking budget", $model.config.run.thinkingTokenBudget, width: 150)
                 .help("Thinking tokens for requests that set no budget of their own, e.g. 16384; when it runs out the thinking closes and the answer follows. Blank means no cap (the engine default). Restart to apply.")
             LabeledField("Thinking end text", $model.config.run.thinkingEndText, width: 220, prompt: "engine default")
@@ -134,6 +139,8 @@ struct ModelTab: View {
             if model.memoryKnobs.ple {
                 LabeledField("PLE memory", $model.config.run.pleMemory, width: 120)
                     .help("RAM held for the PLE n-gram table of a Qwen3.8-Flash-Next GGUF, e.g. 2G; the rest streams from the SSD. Blank leaves it to the engine, which streams when RAM cannot hold the whole table. Restart to apply.")
+                Toggle("PLE file cache", isOn: $model.config.run.pleFileCache)
+                    .help("Read the PLE table's scales and biases through the macOS file cache while RAM has room (serve --ple-file-cache, engine 1.8.0): a row the row cache lacks becomes one SSD read instead of three. Off leaves every row read uncached; GGUF rows read uncached either way. Restart to apply.")
             }
             if model.memoryKnobs.expert {
                 LabeledField("Expert memory", $model.config.run.expertMemory, width: 120)

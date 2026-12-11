@@ -417,6 +417,8 @@ final class SplashServer {
             if config.announceServedName { args += ["--announce-served-name"] }
         }
         if !config.pleMemory.isEmpty { args += ["--ple-memory", config.pleMemory] }
+        // Off is the engine default, so only "on" ever rides argv.
+        if config.pleFileCache { args += ["--ple-file-cache", "on"] }
         if !config.expertMemory.isEmpty { args += ["--expert-memory", config.expertMemory] }
         if !config.sparseKvMemory.isEmpty { args += ["--sparse-kv-memory", config.sparseKvMemory] }
         // Engine-wide network/cache flags surfaced by the Serve and Engine tabs. apiKey is deliberately
