@@ -35,7 +35,9 @@ final class SplashServer {
     private var watchdog: Process?
     private let log = LogRing()
     private var killTimer: Timer?
-    private var logFile: FileHandle?
+    // Not private: the harness pins note() persistence without a launch (same tier as
+    // ingestCarryCap). SplashServer opens/closes it on main; emit() writes from the pipe queues.
+    var logFile: FileHandle?
     // The --shutdown-timeout the launched server was given: the SIGKILL fallback in stop()
     // must clear the engine's own drain of that length, and launch() is the only config
     // the server sees.
@@ -104,7 +106,7 @@ final class SplashServer {
             try p.run()
             watchdog = p
         } catch {
-            log.append("- watchdog failed to spawn: \(error.localizedDescription)")
+            note("- watchdog failed to spawn: \(error.localizedDescription)")
         }
     }
 
@@ -122,8 +124,13 @@ final class SplashServer {
         return Int(p.processIdentifier)
     }
 
+    // App-side notes land in the ring AND server.log while a run has the file open (nil
+    // otherwise): proxy lifecycle and launch/exit markers are only diagnosable after the
+    // fact — sleep/wake rebuild notes especially — if they survive on disk next to the
+    // engine's own output.
     func note(_ line: String) {
         log.append(line)
+        logFile?.write(Data((line + "\n").utf8))
     }
 
     var isRunning: Bool { process?.isRunning ?? false }
@@ -247,7 +254,7 @@ final class SplashServer {
                 self?.process = nil
                 self?.killTimer?.invalidate()
                 self?.killTimer = nil
-                self?.log.append("- exited (\(proc.terminationReason), status \(proc.terminationStatus))")
+                self?.note("- exited (\(proc.terminationReason), status \(proc.terminationStatus))")
                 try? self?.logFile?.close()
                 self?.logFile = nil
             }
@@ -255,7 +262,7 @@ final class SplashServer {
 
         try p.run()
         process = p
-        log.append("- splash serve launched (pid \(p.processIdentifier))")
+        note("- splash serve launched (pid \(p.processIdentifier))")
     }
 
     func stop() {
@@ -264,7 +271,7 @@ final class SplashServer {
         killTimer = nil
         let pid = p.processIdentifier
         kill(pid, SIGTERM)
-        log.append("- SIGTERM sent (pid \(pid))")
+        note("- SIGTERM sent (pid \(pid))")
         // The engine drains in-flight requests for its --shutdown-timeout (up to 15 s,
         // serve_options.py MAX_SHUTDOWN_TIMEOUT) before it exits on SIGTERM — the watchdog
         // must land after that drain or the app's own timer truncates it. Derived from the
@@ -275,7 +282,7 @@ final class SplashServer {
             self.killTimer = nil
             if self.process?.isRunning == true {
                 kill(pid, SIGKILL)
-                self.log.append("- SIGKILL fallback (pid \(pid))")
+                self.note("- SIGKILL fallback (pid \(pid))")
             }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -315,7 +322,7 @@ final class SplashServer {
                 ingests[which] = Data()
                 buf = data
                 ingestLock.unlock()
-                log.append("- dropped \(dropped) bytes of unterminated pipe data")
+                note("- dropped \(dropped) bytes of unterminated pipe data")
                 return
             }
             ingests[which] = buf

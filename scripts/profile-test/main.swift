@@ -1611,6 +1611,22 @@ func checkCacheRefreshAndQuarantine() {
     srv.ingest(Data("x".utf8), which: 1)   // still no line end: the old carry is dropped
     check("runaway unterminated carry is dropped with a note",
           srv.logLines.contains { $0.contains("dropped") }, "\(srv.logLines.suffix(2))")
+    // note() persists to server.log while a run has the file open — sleep/wake proxy
+    // rebuild notes must survive on disk for post-hoc diagnosis; ring-only when none is.
+    let noteFile = FileManager.default.temporaryDirectory
+        .appendingPathComponent("splashgui-note-test-\(UUID().uuidString).log")
+    FileManager.default.createFile(atPath: noteFile.path, contents: nil)
+    srv.logFile = FileHandle(forWritingAtPath: noteFile.path)
+    srv.note("- persisted note")
+    try? srv.logFile?.close()
+    srv.logFile = nil
+    let persisted = (try? String(contentsOf: noteFile, encoding: .utf8)) ?? ""
+    check("note persists to the log file while one is open",
+          persisted.contains("- persisted note"), "\(persisted)")
+    srv.note("- ring only")
+    check("note with no open file lands in the ring only",
+          srv.logLines.contains("- ring only"))
+    try? FileManager.default.removeItem(at: noteFile)
 }
 
 // The stock Splash (ai.inco.splash) import: pure merge, no store or defaults involved.
