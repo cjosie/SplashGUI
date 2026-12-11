@@ -180,6 +180,15 @@ func runTests() {
           bonsai.supportedEfforts?.contains("low") == false
             && bonsai.supportedEfforts?.contains("xhigh") == true,
           "\(bonsai.supportedEfforts ?? [])")
+    // Bonsai 2.5's card carries the same effort quirk AND a different thinking-mode min_p
+    // (0.0 vs Bonsai 2's 0.05 — both read off the live HF cards 2026-12-09; sweep R1-F9).
+    // Pin both so neither row drifts by analogy with the other.
+    let bonsai25 = CatalogModel.catalog.first { $0.id == "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0" }!
+    check("Bonsai 2.5 hides the unsupported 'low' effort too",
+          bonsai25.supportedEfforts?.contains("low") == false
+            && bonsai25.supportedEfforts?.contains("xhigh") == true,
+          "\(bonsai25.supportedEfforts ?? [])")
+    check("Bonsai 2.5 keeps its card's min_p 0.0 (not Bonsai 2's 0.05)", bonsai25.cardMinP == 0.0)
     m.config.run.modelID = B
     check("model exposes the filtered effort list", m.supportedEfforts == bonsai.supportedEfforts)
     m.config.run.modelID = "someone/Custom-Model:x"

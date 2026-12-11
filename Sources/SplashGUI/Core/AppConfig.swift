@@ -295,8 +295,8 @@ struct SamplingDefaults: Codable, Equatable {
     var topP: Double = 0.95
     var topK: Int = 20
     // Engine 1.5.0 accepts and applies both (server/frontend.py SAMPLING_NUMBERS); only
-    // logit_bias is refused. The Qwen card asks presence 1.5 with thinking off; the Bonsai
-    // card asks min_p 0.05 in thinking mode.
+    // logit_bias is refused. The Qwen card asks presence 1.5 with thinking off; Bonsai 2's
+    // card asks min_p 0.05 in thinking mode, Bonsai 2.5's asks 0.0 in both modes.
     var presencePenalty: Double = 0
     var minP: Double = 0
     var seed: UInt64? = nil
@@ -988,6 +988,8 @@ struct CatalogModel: Identifiable, Equatable {
         CatalogModel(id: "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0", label: "Bonsai 2.5 27B (PQ2_0)",
                      note: "for 24 GB Macs · 12 GB download · Agentic, smallest download",
                      approxBytes: 12_000_000_000, memoryGB: 24,
+                     supportedEfforts: ["none", "minimal", "medium", "high", "xhigh", "max"],
+                     cardEffortNote: "Card: thinking by default at xhigh effort; medium for shorter answers; `low` is NOT supported (it behaves like xhigh). The card recommends min_p 0.0 in both modes — Bonsai 2 asks 0.05 in thinking mode.",
                      supportsRecurrentState: true),
         CatalogModel(id: "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0", label: "Bonsai 2 27B (PQ2_0)",
                      note: "for 24 GB Macs · 12 GB download · Smallest download",
