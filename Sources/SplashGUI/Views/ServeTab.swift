@@ -53,7 +53,7 @@ struct ServeTab: View {
             // Served name names the endpoint, next to the port field in the title bar. It rides
             // the model's profile even though it is edited here — the tab is presentation.
             LabeledField("Served name", $model.config.run.servedModelName, width: 120)
-                .help("An additional model name the API answers to, e.g. qwen27, so client configs stay short and stable across quants. The configs below write it in place of the full Hub ID; responses report it and /v1/models lists it first — setting a name is how you choose the name it's served under. /status keeps reporting the loaded model ID. Every model keeps its own name. Restart to apply.")
+                .help("An additional model name the API answers to, e.g. qwen27, so client configs stay short and stable across quants. The configs below write it in place of the full Hub ID; responses report it and /v1/models lists it first; setting a name is how you choose the name it's served under. /status keeps reporting the loaded model ID. Every model keeps its own name. Restart to apply.")
             HStack(spacing: 6) {
                 Text("API key")
                     .fixedSize(horizontal: true, vertical: false)

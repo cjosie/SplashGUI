@@ -39,7 +39,7 @@ struct HardwareSection: View {
         chrome(title: "Hardware stats",
                value: "off",
                note: "enable in Settings (⌘,)",
-               help: "Package power, core clocks, GPU, temperatures and fans, read sudoless through macmon, the open-source Apple Silicon monitor (MIT licensed). Enable it in Settings (⌘,) — enabling installs macmon if nothing is found and runs it as a child process of this app only while enabled.")
+               help: "Package power, core clocks, GPU, temperatures and fans, read sudoless through macmon, the open-source Apple Silicon monitor (MIT licensed). Enable it in Settings (⌘,); enabling installs macmon if nothing is found and runs it as a child process of this app only while enabled.")
             .cardFace()
     }
 
@@ -128,7 +128,7 @@ struct HardwareSection: View {
             .init(name: "GPU", color: .indigo,
                   extract: { $0.gpuScaledRatio }, format: { String(format: "%.0f%%", $0 * 100) },
                   peakValue: sampler.maxima.gpuUtil, fullScale: 1.0),
-        ], helpText: "Rolling 8 min of macmon hardware samples, one per second, continuous; idle time renders too (the flat baseline before a request is the reference line). Power and temperature are drawn against real axes: each top is this Mac's LEARNED peak rounded up to the next 10 W / 10 °C — the highest ever recorded here, remembered across launches (no hard tables: the same chip draws different boost power in different machines). It only ever grows, so the idle baseline sinks toward the floor over the first few heavy runs; a derped record can be forgotten with Clear recorded peaks (the cards' context menu). CPU/GPU utilization are fixed 0–100 %. The legend peak beside each live value is THIS SESSION's peak.")
+        ], helpText: "Rolling 8 min of macmon hardware samples, one per second, continuous; idle time renders too (the flat baseline before a request is the reference line). Power and temperature are drawn against real axes: each top is this Mac's LEARNED peak rounded up to the next 10 W / 10 °C; that peak is the highest ever recorded here, remembered across launches (no hard tables: the same chip draws different boost power in different machines). It only ever grows, so the idle baseline sinks toward the floor over the first few heavy runs; a derped record can be forgotten with Clear recorded peaks (the cards' context menu). CPU/GPU utilization are fixed 0–100 %. The legend peak beside each live value is THIS SESSION's peak.")
         }
     }
 

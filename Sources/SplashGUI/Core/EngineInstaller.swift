@@ -124,10 +124,10 @@ final class EngineInstaller: ObservableObject {
     // in). Fail before any download, with the fix spelled out.
     nonisolated static func customURLBlocker(_ url: String) -> String? {
         if url.lowercased().hasSuffix(".dmg") {
-            return "Custom pin URL ends in .dmg — the installer needs the release's .tar.gz asset link."
+            return "Custom pin URL ends in .dmg; the installer needs the release's .tar.gz asset link."
         }
         if url.contains("#") {
-            return "Custom pin URL has a #fragment — that addresses the releases page; use the asset's download link (right-click the asset → Copy link address)."
+            return "Custom pin URL has a #fragment: that addresses the releases page; use the asset's download link (right-click the asset → Copy link address)."
         }
         return nil
     }
@@ -183,7 +183,7 @@ final class EngineInstaller: ObservableObject {
             await MainActor.run { self.step = .verifying; self.progress = 1.0 }
             let got = try Self.sha256(of: stagedTar)
             guard got.caseInsensitiveCompare(pin.sha256) == .orderedSame else {
-                throw InstallError.preflight("Downloaded engine failed checksum (expected \(pin.sha256.prefix(12))…, got \(got.prefix(12))…). The URL must serve the tarball itself — a releases-page link or a different asset won't — and the sha256 must be the one for that asset.")
+                throw InstallError.preflight("Downloaded engine failed checksum (expected \(pin.sha256.prefix(12))…, got \(got.prefix(12))…). The URL must serve the tarball itself (a releases-page link or a different asset won't), and the sha256 must be the one for that asset.")
             }
 
             await MainActor.run { self.step = .extracting }

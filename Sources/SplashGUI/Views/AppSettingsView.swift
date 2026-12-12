@@ -83,7 +83,7 @@ struct AppSettingsView: View {
             Button("Install & prepare restart") { installUpdate(info) }
                 .help("Downloads the release DMG, verifies its SHA-256 against GitHub's digest, and swaps this app in place. Nothing runs until you restart.")
         case .installedRestart:
-            Text("Update installed — restart to run it.").font(.caption)
+            Text("Update installed. Restart to run it.").font(.caption)
             Button("Restart now") { restartApp() }
         case .failed(let message):
             Text(message).font(.caption).foregroundStyle(.red)
@@ -102,7 +102,7 @@ struct AppSettingsView: View {
     private func promptRestart() {
         let alert = NSAlert()
         alert.messageText = "Restart SplashGUI to finish the update?"
-        alert.informativeText = "The new version is installed. Restarting stops the server and reloads the model — in-flight requests are lost. Choose Later to restart the app yourself."
+        alert.informativeText = "The new version is installed. Restarting stops the server and reloads the model; in-flight requests are lost. Choose Later to restart the app yourself."
         alert.addButton(withTitle: "Restart now")
         alert.addButton(withTitle: "Later")
         if alert.runModal() == .alertFirstButtonReturn { restartApp() }
@@ -134,7 +134,7 @@ struct AppSettingsView: View {
             .fixedSize()
             Spacer()
         }
-        .help("Pinned: always run the engine version this SplashGUI was released and tested with; bumping it takes a new app build. The managed copy is always pulled and used — a Homebrew install never stands in for it, so patch-vs-patch testing gets the exact bytes. Homebrew: use the engine `brew install splash` put on this Mac, whatever version it is. `brew upgrade splash` updates it and no copy is downloaded. Latest: before every start, check GitHub's newest Splash release and install it (checksum verified against the release's own .sha256); if GitHub can't be reached the installed engine stays. Homebrew is not consulted here. Custom: install the exact build named by the three fields below.")
+        .help("Pinned: always run the engine version this SplashGUI was released and tested with; bumping it takes a new app build. The managed copy is always pulled and used; a Homebrew install never stands in for it, so patch-vs-patch testing gets the exact bytes. Homebrew: use the engine `brew install splash` put on this Mac, whatever version it is. `brew upgrade splash` updates it and no copy is downloaded. Latest: before every start, check GitHub's newest Splash release and install it (checksum verified against the release's own .sha256); if GitHub can't be reached the installed engine stays. Homebrew is not consulted here. Custom: install the exact build named by the three fields below.")
         switch model.config.engineMode {
         case .pinned:
             Toggle("Check for engine update on start", isOn: $model.config.checkEngineUpdate)
@@ -176,7 +176,7 @@ struct AppSettingsView: View {
             }
             .help("Package power, core clocks, GPU, temperatures and fans, read sudoless through macmon, the open-source Apple Silicon monitor (MIT licensed). Enabling installs macmon if nothing is found and runs it as a child process of this app only while enabled; disabling stops it. The live readout stays on the Status tab.")
             Toggle("Taskbar widget", isOn: $model.config.taskbarEnabled)
-                .help("A live menu-bar readout of the engine and hardware. Display-only — it never launches macmon or the engine. Keep a few stats in the bar title and the rest live in the drop-down; you choose which with the \"Show in the bar\" checkboxes in the widget's menu.")
+                .help("A live menu-bar readout of the engine and hardware. Display-only; it never launches macmon or the engine. Keep a few stats in the bar title and the rest live in the drop-down; you choose which with the \"Show in the bar\" checkboxes in the widget's menu.")
         }
     }
 

@@ -8,7 +8,7 @@ struct StageChipsRow: View {
             chip("prefill", active: model.prefillActive)
             chip("generation", active: model.decodeActive)
         }
-        .help("Live request stage from the 1s status poll. Green = active right now: prefill while a prompt is read, generation while tokens come out. Both can be green at once — continuous batching prefills a new prompt while existing sessions decode.")
+        .help("Live request stage from the 1s status poll. Green = active right now: prefill while a prompt is read, generation while tokens come out. Both can be green at once: continuous batching prefills a new prompt while existing sessions decode.")
     }
 
     private func chip(_ label: String, active: Bool) -> some View {
@@ -162,7 +162,7 @@ struct ServerToolbarControls: View {
                     .progressViewStyle(.linear)
                     .tint(fraction > 0.9 ? .orange : .accentColor)
             }
-            .help("Resident KV across ALL active requests — server-wide, so under concurrency the sum can exceed one request's granted window and the bar pins at full. Updated on the 1s status poll. While the server starts, this shows the download and load progress instead.")
+            .help("Resident KV across ALL active requests, server-wide, so under concurrency the sum can exceed one request's granted window and the bar pins at full. Updated on the 1s status poll. While the server starts, this shows the download and load progress instead.")
         } else {
             VStack(alignment: .leading, spacing: 3) {
                 Text(slotStatusLabel)

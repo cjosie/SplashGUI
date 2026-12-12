@@ -53,7 +53,7 @@ struct EngineTab: View {
                             .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
                     )
             }
-            .help("The engine installed right now. A source change in Settings (⌘,) installs at the next server start, so the version here follows the selection after a start cycle — the type label is already live.")
+            .help("The engine installed right now. A source change in Settings (⌘,) installs at the next server start, so the version here follows the selection after a start cycle; the type label is already live.")
             Toggle("Start server on app launch", isOn: $model.config.startOnLaunch)
                 .help("Launch SplashGUI and it serves the saved model on the saved port, no click needed. A server already on the port is adopted instead of double-launched; engine updates (per the source setting in Settings, ⌘,) install first. Closing the window leaves the server running; quitting stops it.")
         }

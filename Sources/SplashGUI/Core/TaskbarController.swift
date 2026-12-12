@@ -367,14 +367,12 @@ final class TaskbarController: NSObject {
         var bottomCells = ["●"]
 
         for group in TaskbarStat.barGroups {
-            // Every cell is exactly TaskbarStat.cellWidth chars — uniform across groups, so the
-            // title is one aligned grid no matter which groups are enabled (per-group widths left
-            // cells of different lengths side by side, which read as misaligned). A stat whose
-            // data does not exist right now COLLAPSES: its cell is skipped and the remaining
-            // cells shift left (sizeToFit re-fits the item), so the bar only spends space on
-            // readouts that mean something at this moment.
-            let w = TaskbarStat.cellWidth
-            let blank = String(repeating: " ", count: w)
+            // Every cell is exactly its stat's barCellWidth chars — the base cellWidth for all
+            // stats but prefill/decode, whose raw 4-digit rate runs one wider and whose idle
+            // placeholder pads to match, so a placeholder↔live swap never shifts the bar (owner,
+            // session 14). A stat whose data does not exist right now COLLAPSES: its cell is
+            // skipped and the remaining cells shift left (sizeToFit re-fits the item), so the bar
+            // only spends space on readouts that mean something at this moment.
             switch group {
             case let .pair(a, b):
                 // Prefill/decode/context never collapse while enabled (owner): an idle row
@@ -392,12 +390,12 @@ final class TaskbarController: NSObject {
                 } else if !showA && !showB {
                     continue
                 }
-                topCells.append(padEnd(showA ? token(a) : (phA ? a.label.lowercased() : blank), w))
-                bottomCells.append(padEnd(showB ? token(b) : (phB ? b.label.lowercased() : blank), w))
+                topCells.append(padEnd(showA ? token(a) : (phA ? a.label.lowercased() : ""), a.barCellWidth))
+                bottomCells.append(padEnd(showB ? token(b) : (phB ? b.label.lowercased() : ""), b.barCellWidth))
             case let .single(a):
                 guard bar.contains(a), hasData(a) else { continue }
-                topCells.append(padEnd(token(a), w))
-                bottomCells.append(blank)
+                topCells.append(padEnd(token(a), a.barCellWidth))
+                bottomCells.append(padEnd("", a.barCellWidth))
             }
         }
 
@@ -434,24 +432,25 @@ final class TaskbarController: NSObject {
     private func token(_ stat: TaskbarStat) -> String {
         if stat == .status { return "●" }
         var value = barValue(for: stat)
-        // The field is the grid's alignment unit: a value longer than it (1000+ tok/s — now
-        // prefixed AND unit-suffixed, so both stages compact — 1000+ ms TTFT) is compacted so
-        // EVERY cell keeps its columns; the dropdown carries full precision for anything not in
-        // the bar.
-        if stat == .prefill || stat == .decode, let tps = Int(value), tps >= 1000 {
-            // Whole k, not %.1fk: "1.2k" is 4 chars + "tk/s" = 8 > cellWidth 7, shifting
-            // every cell right of a busy group exactly when throughput spikes. "1k"–"99k"
-            // fit the 3-char field; past that the sentinel caps it.
+        // The field is the grid's alignment unit; the dropdown carries full precision. TTFT
+        // compacts at 1000+ ms. Prefill/decode show their raw tok/s instead (owner, session 14):
+        // a 4-digit rate makes the cell 8 chars ("2000tk/s") — the one-char shift past cellWidth
+        // buys parseability over "2ktk/s", which read as one blob at bar size.
+        if stat == .ttft, let ms = Int(value), ms >= 1000 { value = "999" }
+        if stat == .prefill || stat == .decode, let tps = Int(value), tps >= 10000 {
+            // Raw digits stop at 4 — the owner's clarity regime. Past 10k (unreachable on this
+            // machine class) whole-k returns so the cell can never exceed barCellWidth: "12k"
+            // + tk/s pads to 8, and the "999+" sentinel caps past 99k.
             let k = tps / 1000
             value = k >= 100 ? "999+" : String(format: "%.0fk", Double(k))
         }
-        if stat == .ttft, let ms = Int(value), ms >= 1000 { value = "999" }
-        // Uniform cell: prefix + right-aligned field + unit, right-padded to cellWidth. Every
-        // numeric column therefore lands on the same character position whatever sits beside it.
+        // Uniform cell: prefix + right-aligned field + unit, right-padded to the stat's slot
+        // width. Every numeric column therefore lands on the same character position whatever
+        // sits beside it.
         let cell = stat.barLabel
             + String(repeating: " ", count: max(0, stat.numericField - value.count))
             + value + stat.unit
-        return padEnd(cell, TaskbarStat.cellWidth)
+        return padEnd(cell, stat.barCellWidth)
     }
 
     private func padEnd(_ s: String, _ width: Int) -> String {
@@ -611,8 +610,8 @@ final class TaskbarController: NSObject {
         case .decode:
             return "\(model.decodeActive ? Int(model.decodeGaugeValue ?? 0) : 0)"
         case .context:
-            // Same compaction as prefill/decode: the field is 3 wide, so a 1M+ context
-            // ("1048") would shift its digits left out of the column.
+            // The field is 3 wide in K units, so a 1M+ context ("1048") would shift its
+            // digits out of the column; compacts to whole k with a 999+ sentinel.
             let kTokens = Int(model.lastContextUsedTokens ?? 0) / 1000
             if kTokens >= 1000 {
                 let k = kTokens / 1000

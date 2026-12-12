@@ -3014,8 +3014,9 @@ func checkX1Wave2() {
     // Uniform title grid: every stat's cell (prefix + right-aligned numeric field + unit) must
     // fit inside cellWidth, and the one-letter prefixes must be unique — a shared letter makes
     // two stats read alike in the bar. Prefill/decode carry no letter (their tk/s unit names
-    // them). The controller pads each cell to cellWidth so all numeric columns land on the same
-    // character position whatever groups are enabled.
+    // them). The controller pads each cell to its stat's barCellWidth (cellWidth, or +1 for the
+    // prefill/decode pair) so all numeric columns land on the same character position within a
+    // group whatever is enabled.
     check("taskbar grid: every stat's cell fits cellWidth, prefixes unique",
           TaskbarStat.allCases.filter { $0 != .status }.allSatisfy {
               $0.barLabel.count + $0.numericField + $0.unit.count <= TaskbarStat.cellWidth
@@ -3023,6 +3024,10 @@ func checkX1Wave2() {
             && Set(TaskbarStat.allCases.filter { $0 != .status && !$0.barLabel.isEmpty }
                     .map { $0.barLabel }).count == 10,
           "cellWidth=\(TaskbarStat.cellWidth)")
+    check("taskbar barCellWidth: P/D slots run one wider than the base grid",
+          TaskbarStat.prefill.barCellWidth == 8 && TaskbarStat.decode.barCellWidth == 8
+            && TaskbarStat.allCases.filter { $0 != .prefill && $0 != .decode }
+                .allSatisfy { $0.barCellWidth == 7 })
     check("taskbar grid: numeric fields are 3 except power's 5 (prefix-marked, no suffix)",
           TaskbarStat.allCases.filter { $0 != .status && $0 != .power }
               .allSatisfy { $0.numericField == 3 }

@@ -126,17 +126,17 @@ struct ModelTab: View {
                     .help("A looped-Qwen4 adapter's folder (serve --loop-adapter), local or a Hub repository as OWNER/REPO:FOLDER. Example: sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2 runs the loop it names over this Qwen4-35B-A3B model, repeating its middle layers two or three times a token. Blank serves the model unlooped. Restart to apply.")
             }
             if model.memoryKnobs.ple {
-                LabeledField("PLE memory", $model.config.run.pleMemory, width: 120)
-                    .help("RAM held for the PLE n-gram table of a Qwen3.8-Flash-Next GGUF, e.g. 2G; the rest streams from the SSD. Blank leaves it to the engine, which streams when RAM cannot hold the whole table. Restart to apply.")
+                LabeledField("PLE memory", $model.config.run.pleMemory, width: 120, prompt: "e.g. 2G")
+                    .help("RAM held for the PLE n-gram table of a model that has one (Qwen3.8-Flash-Next, Qwen4-35B-A3B), e.g. 2G; the rest streams from the SSD. Blank leaves it to the engine, which streams when RAM cannot hold the whole table. Restart to apply.")
                 Toggle("PLE file cache", isOn: $model.config.run.pleFileCache)
                     .help("Read the PLE table's scales and biases through the macOS file cache while RAM has room (serve --ple-file-cache, engine 1.8.0): a row the row cache lacks becomes one SSD read instead of three. Off leaves every row read uncached; GGUF rows read uncached either way. Restart to apply.")
             }
             if model.memoryKnobs.expert {
-                LabeledField("Expert memory", $model.config.run.expertMemory, width: 120)
+                LabeledField("Expert memory", $model.config.run.expertMemory, width: 120, prompt: "e.g. 16G")
                     .help("RAM slots for the routed experts of a MoE model, e.g. 16G; the others read from the SSD when a token routes them. Blank leaves it to the engine, which loads every expert that fits. Restart to apply.")
             }
             if model.memoryKnobs.sparseKv {
-                LabeledField("Sparse-KV memory", $model.config.run.sparseKvMemory, width: 120)
+                LabeledField("Sparse-KV memory", $model.config.run.sparseKvMemory, width: 120, prompt: "e.g. 1200M")
                     .help("RAM cache of the KV blocks this block-sparse model reads from the SSD, e.g. 1200M; never below the engine's floor. Blank keeps the floor. Restart to apply.")
             }
             Toggle("Verify all draft rows", isOn: $model.config.run.verifyRowsAll)

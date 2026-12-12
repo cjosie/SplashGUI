@@ -112,20 +112,30 @@ enum TaskbarStat: String, CaseIterable {
         .single(.cacheHit),
     ]
 
-    // Uniform title-grid geometry: EVERY group cell is exactly `cellWidth` chars — prefix in
-    // column 1, numeric value right-aligned into its fixed field width, unit suffix hugging the
-    // right edge — so columns line up across rows AND across groups whatever is enabled. A
+    // Uniform title-grid geometry: every cell is exactly its stat's `barCellWidth` chars — prefix
+    // in column 1, numeric value right-aligned into its fixed field width, unit suffix hugging
+    // the right edge — so columns line up across rows and within a group whatever is enabled. A
     // per-group width table (the previous design) still left cells of different lengths side by
-    // side, which read as misaligned even when each cell padded consistently.
+    // side, which read as misaligned even when each cell padded consistently. The prefill/decode
+    // pair occupies `cellWidth` + 1 by design (owner, session 14): raw tok/s needs 4 digits and
+    // the placeholder pads to match, so a swap never shifts the bar.
     // 7, not 8: the widest cell (power, "W 99.9") is exactly 6 chars, so 7 leaves one pad
     // space per cell — at 8 the trailing padding read as a ~4-char gap between entries (owner).
     static let cellWidth = 7
 
+    // The bar slot width for one stat. prefill/decode run one wider than the base grid: their
+    // raw tok/s needs 4 digits at busy rates ("2000tk/s" = 8 chars, owner accepted the extra
+    // char), and the idle placeholder pads to the same width so the placeholder↔live swap never
+    // shifts the bar. Every other stat fits cellWidth.
+    var barCellWidth: Int {
+        self == .prefill || self == .decode ? TaskbarStat.cellWidth + 1 : TaskbarStat.cellWidth
+    }
+
     // The numeric field width and unit suffix for a stat's title token. The controller pads the
     // raw value right-aligned into `numericField`, appends `unit`, and right-pads the whole token
-    // to `cellWidth` (prefix + field + unit must fit; the harness pins that). Digits are the worst
-    // case: a value can only exceed its field by growing (e.g. 1000 tok/s prefill), which pushes
-    // right, never back into the previous cell.
+    // to the stat's `barCellWidth` (prefix + field + unit must fit `cellWidth`; the harness pins
+    // that). Digits are the worst case: a value can only exceed its field by growing (a 4-digit
+    // prefill rate uses the pair slot's extra char), which pushes right, never back.
     var numericField: Int {
         switch self {
         case .prefill, .decode, .context, .ttft, .scheduler, .cacheHit: return 3

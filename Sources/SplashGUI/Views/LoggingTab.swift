@@ -60,7 +60,7 @@ struct LoggingTab: View {
                             Button("Open folder") { NSWorkspace.shared.open(model.performanceLog.dir) }
                             Button("Refresh") { load() }
                         }
-                        .help("Writes the same /status numbers the Status tab shows (TTFT, prefill/decode tok/s, draft acceptance, cache hit, scheduler and memory) to a JSONL day file at \(model.performanceLog.dir.path) while the server is prefilling or generating — idle periods are gaps. It rides the existing status poll, so it adds no engine requests. Retention follows the Storage setting. While the hardware module runs, each sample also carries macmon's power, utilization, temperatures and GPU clock.")
+                        .help("Writes the same /status numbers the Status tab shows (TTFT, prefill/decode tok/s, draft acceptance, cache hit, scheduler and memory) to a JSONL day file at \(model.performanceLog.dir.path) while the server is prefilling or generating; idle periods are gaps. It rides the existing status poll, so it adds no engine requests. Retention follows the Storage setting. While the hardware module runs, each sample also carries macmon's power, utilization, temperatures and GPU clock.")
                         HStack(spacing: 6) {
                             Text("Sample every")
                                 .fixedSize(horizontal: true, vertical: false)
@@ -97,7 +97,7 @@ struct LoggingTab: View {
                             Button("Open log folder") { NSWorkspace.shared.open(model.sessionLog.dir) }
                             Button("Refresh") { load() }
                         }
-                        .help("Full prompts, replies, reasoning and tool calls are recorded as JSONL — one object per request at \(model.sessionLog.dir.path). Day-file retention is the only cap. Clients keep pointing at http://127.0.0.1:\(model.config.run.port)/v1; while logging is on, the app fronts the engine.")
+                        .help("Full prompts, replies, reasoning and tool calls are recorded as JSONL: one object per request at \(model.sessionLog.dir.path). Day-file retention is the only cap. Clients keep pointing at http://127.0.0.1:\(model.config.run.port)/v1; while logging is on, the app fronts the engine.")
                         Text("\(String(stats.sessionsToday)) sessions today · \(MachineInfo.bytesText(stats.totalBytes)) in \(String(stats.fileCount)) file(s)")
                             .font(.callout)
                         if let err = model.sessionLog.lastWriteError {
@@ -134,7 +134,7 @@ struct LoggingTab: View {
                         }
                         .help(limitRange
                               ? "Exports cover \(Self.stamp(rangeFrom)) – \(Self.stamp(rangeTo))."
-                              : "Exports cover every retained day — the retention setting is the only cap. JSON exports keep the log files' line shape, so jq and python read them unchanged; Markdown renders the turns for reading and sharing.")
+                              : "Exports cover every retained day; the retention setting is the only cap. JSON exports keep the log files' line shape, so jq and python read them unchanged; Markdown renders the turns for reading and sharing.")
                         if let exportError {
                             Label(exportError, systemImage: "exclamationmark.triangle")
                                 .font(.callout)
