@@ -22,7 +22,7 @@ Logging saves the entire chat transcript (messages, tool calls, responses, etc),
 
 ### Status Tab
 ![status tab, displaying token per second and other stats, plus a chart graphing the main ones](images/Status.png)
-Status tab: monitoring. Shows time to first token, prefill, decode, draft acceptance, cache hit, etc. Graphs prefill tok/s, decode tok/s, cache hit percentage, and draft accept percentage. Now shows total RAM and Disk states up top, and then the Splash memory budget details below. 
+Status tab: monitoring. Shows time to first token, prefill, decode, draft acceptance, cache hit, etc. Graphs prefill tok/s, decode tok/s, cache hit percentage, and draft accept percentage. 
 
 Massive shout to macmon: [macmon](https://github.com/vladkens/macmon). It’s an MIT licensed, sudo-less “top" type utility. SplashGUI can use it for hardware monitoring. Disabled by default, since it’s a separate download. The app will pull it itself when enabled, or use the homebrew install, which you can get with `brew install macmon`. 
 
