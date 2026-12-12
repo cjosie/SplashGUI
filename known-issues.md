@@ -17,3 +17,11 @@ Anyone can add an issue they find as a bullet. When one gets fixed, append a cal
   sidebar toggle floating in it); hiddenTitleBar doesn't suppress it there. ACCEPTED 2026-12-08:
   uncommon use case; removing the sidebar toggle did not collapse the band. The strip itself no
   longer vanishes in full-screen (root now respects the top safe area there — see RootView).
+- Serve tab content jiggles (oscillates ~1051-wide centered, snaps back) at the minimum window
+  width (~1040); the NSWindow frame never moves. Diagnosed 2026-12-11: the client segmented
+  picker (5 segments) has a ~558 pt minimum that overflows its ~547 pt column by 11 pt, so every
+  Serve relayout (tab entry, text-field focus) re-centers overflowing content. A candidate fix
+  (samplingColumn width → maxWidth) passed a synthetic focus-cycle check but FAILED owner eyeball.
+  FIXED 2026-12-11 (ships with the next version bump): the density pass made Client configs a
+  single full-width column — the picker no longer overflows any column, so relayouts have nothing
+  to re-center. Owner confirmed at min width.

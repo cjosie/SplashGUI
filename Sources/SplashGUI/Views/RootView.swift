@@ -219,7 +219,7 @@ struct RootView: View {
         case .ready: return .green
         case .starting: return .orange
         case .stopping: return .orange
-        case .exited: return .red
+        case .exited, .failed: return .red
         case .stopped: return .secondary
         }
     }
@@ -244,6 +244,9 @@ struct RootView: View {
             return "Ready · \(m)"
         case .stopping: return "Stopping…"
         case .exited(let why): return "Exited: \(why)"
+        // A failed start stays on the footer until the next Start (owner, session 9):
+        // "Failed" + the reason, in red — not the plain "Stopped" a user stop reads as.
+        case .failed(let why): return "Failed: \(why)"
         }
     }
 }

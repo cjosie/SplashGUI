@@ -130,6 +130,9 @@ func runTests() {
     m.config.run.defaultReasoningEffort = "low"
     m.config.run.maxContext = "100K"
     m.config.run.languageOnly = true
+    // Serve-default mirror setup (session 10): a manual entry that must survive the switch and
+    // a stale temperature entry it must replace.
+    m.config.run.samplingDefaults = ["frequency_penalty=0.3", "temperature=9"]
     m.selectModelID(B)
     check("modelID switched", m.config.run.modelID == B)
     check("outgoing temp archived", m.config.modelProfiles[A]?.sampling.temperature == 0.42)
@@ -149,6 +152,15 @@ func runTests() {
           "\(m.prefillMaxSession ?? -1)")
     check("untuned model: maxContext back to auto", m.config.run.maxContext == "auto", m.config.run.maxContext)
     check("untuned model: languageOnly off", m.config.run.languageOnly == false)
+    let bonsaiCard = CatalogModel.catalog.first { $0.id == B }!
+    check("switch mirrors the new model's fields into the serve defaults, manual entries ride",
+          m.config.run.samplingDefaults == ["frequency_penalty=0.3",
+                                            "temperature=\(bonsaiCard.cardTemperature)",
+                                            "top_p=\(bonsaiCard.cardTopP)",
+                                            "top_k=\(bonsaiCard.cardTopK)",
+                                            "presence_penalty=\(bonsaiCard.cardPresencePenalty)",
+                                            "min_p=\(bonsaiCard.cardMinP)"],
+          "\(m.config.run.samplingDefaults)")
 
     // C: switching back restores the saved profile.
     m.selectModelID(A)
@@ -160,16 +172,14 @@ func runTests() {
     // The served name names the model, so it swaps with the profile, and a model entered
     // without a saved name starts blank rather than keeping the name of the one left.
     m.config.run.servedModelName = "qwen27"
-    m.config.run.announceServedName = true
     m.selectModelID(B)
     check("served name archived with the outgoing profile",
-          m.config.modelProfiles[A]?.servedModelName == "qwen27"
-            && m.config.modelProfiles[A]?.announceServedName == true)
+          m.config.modelProfiles[A]?.servedModelName == "qwen27")
     check("switching restores a blank served name for a model without one",
-          m.config.run.servedModelName.isEmpty && m.config.run.announceServedName == false)
+          m.config.run.servedModelName.isEmpty)
     m.selectModelID(A)
     check("served name restored with the profile",
-          m.config.run.servedModelName == "qwen27" && m.config.run.announceServedName == true)
+          m.config.run.servedModelName == "qwen27")
 
     // D: a second Qwen row is also card-driven, and card data is per row.
     m.selectModelID(C)
@@ -203,6 +213,10 @@ func runTests() {
           "\(m.config.sampling.temperature)/\(m.config.sampling.topP)/\(m.config.sampling.topK)")
     check("reset returns serve fields to auto",
           m.config.run.maxContext == "auto" && m.config.run.kvFormat == "auto" && m.config.run.languageOnly == false)
+    check("reset re-mirrors the card into the serve defaults",
+          m.config.run.samplingDefaults.contains("temperature=1.0")
+            && m.config.run.samplingDefaults.contains("top_p=0.95"),
+          "\(m.config.run.samplingDefaults)")
 
     // G: thinking off offers the card's non-thinking set, and only on click.
     m.config.sampling.reasoningEffort = "none"
@@ -211,11 +225,18 @@ func runTests() {
     check("card's non-thinking set applied on request (0.7 / 0.80 / 20)",
           m.config.sampling.temperature == 0.7 && m.config.sampling.topP == 0.8 && m.config.sampling.topK == 20,
           "\(m.config.sampling.temperature)/\(m.config.sampling.topP)/\(m.config.sampling.topK)")
+    check("the thinking-off set re-mirrors into the serve defaults",
+          m.config.run.samplingDefaults.contains("temperature=0.7")
+            && m.config.run.samplingDefaults.contains("top_p=0.8"),
+          "\(m.config.run.samplingDefaults)")
     m.config.sampling.temperature = 0.55          // hand-tuned value must survive
     m.config.run.modelID = "someone/Custom-Model:x"
     m.applyCardOffSampling()
     check("hand-typed ID has no card, so nothing is rewritten",
           m.config.sampling.temperature == 0.55, "\(m.config.sampling.temperature)")
+    check("the refused rewrite leaves the serve defaults alone (still the thinking-off mirror)",
+          m.config.run.samplingDefaults.contains("temperature=0.7"),
+          "\(m.config.run.samplingDefaults)")
 
     // H: what landed on disk reloads the same. The save is DEBOUNCED (~0.5 s after the last
     // edit), so pump the main actor until the coalesced write lands — this also proves the
@@ -231,6 +252,13 @@ func runTests() {
     // startOnLaunch is absent from this v2 fixture — the tolerant decoder must default it
     // false, not throw the whole config back to factory (the Codable missing-key trap).
     check("startOnLaunch defaults false when the key is absent", reread.startOnLaunch == false)
+    // The field bindings dual-write (session 10): an edit lands in the profile AND the
+    // serve-default entry of the same name.
+    let minPBinding = m.samplingBinding("min_p", \.minP)
+    minPBinding.wrappedValue = 0.25
+    check("a sampling field edit mirrors into the serve defaults",
+          m.config.sampling.minP == 0.25 && m.config.run.samplingDefaults.contains("min_p=0.25"),
+          "\(m.config.run.samplingDefaults)")
 
     // F: the SSD tier and the idle release reach the engine's command line, and the tier's
     // persistence follows the quota (the engine refuses it without one).
@@ -536,7 +564,6 @@ func runTests() {
     so.thinkingTokenBudget = "16384"
     so.verifyRowsAll = true
     so.servedModelName = "qwen27"
-    so.announceServedName = true
     so.pleMemory = "2G"
     so.expertMemory = "16G"
     so.sparseKvMemory = "1200M"
@@ -546,21 +573,17 @@ func runTests() {
           flagValue(soArgs, "--thinking-token-budget") == "16384", soArgs.joined(separator: " "))
     check("verify-rows all reaches the engine", flagValue(soArgs, "--verify-rows") == "all")
     check("served name reaches the engine", flagValue(soArgs, "--served-model-name") == "qwen27")
-    check("announce reaches the engine with a name", soArgs.contains("--announce-served-name"))
+    check("a served name rides --announce-served-name automatically", soArgs.contains("--announce-served-name"))
     check("PLE memory reaches the engine", flagValue(soArgs, "--ple-memory") == "2G")
     check("expert memory reaches the engine", flagValue(soArgs, "--expert-memory") == "16G")
     check("sparse-KV memory reaches the engine", flagValue(soArgs, "--sparse-kv-memory") == "1200M")
-    var nameless = RunConfig()
-    nameless.announceServedName = true
-    check("announce without a served name passes nothing",
-          !SplashServer.buildArguments(for: nameless).contains("--announce-served-name"))
     let noOptions = #"{"run":{"port":8123,"modelID":"someone/Model:x"}}"#
     if let od = noOptions.data(using: .utf8),
        let ocfg = try? JSONDecoder().decode(AppConfig.self, from: od) {
         check("serve options absent decode defaulted without losing the config",
               ocfg.run.offline == false && ocfg.run.thinkingTokenBudget.isEmpty
                 && ocfg.run.verifyRowsAll == false && ocfg.run.servedModelName.isEmpty
-                && ocfg.run.announceServedName == false && ocfg.run.pleMemory.isEmpty
+                && ocfg.run.pleMemory.isEmpty
                 && ocfg.run.expertMemory.isEmpty && ocfg.run.sparseKvMemory.isEmpty
                 && ocfg.run.port == 8123 && ocfg.run.modelID == "someone/Model:x")
     } else {
@@ -570,16 +593,26 @@ func runTests() {
     ocfg2.run.offline = true
     ocfg2.run.thinkingTokenBudget = "16384"
     ocfg2.run.servedModelName = "qwen27"
-    ocfg2.run.announceServedName = true
     ocfg2.run.pleMemory = "2G"
     if let od2 = try? JSONEncoder().encode(ocfg2),
        let oback = try? JSONDecoder().decode(AppConfig.self, from: od2) {
         check("serve options round-trip through a save",
               oback.run.offline == true && oback.run.thinkingTokenBudget == "16384"
-                && oback.run.servedModelName == "qwen27" && oback.run.announceServedName == true
+                && oback.run.servedModelName == "qwen27"
                 && oback.run.pleMemory == "2G")
     } else {
         check("serve options round-trip through a save", false, "encode/decode threw")
+    }
+    // A config written before the announce toggle existed carries the key; the tolerant decoder
+    // ignores it, and the served name alone drives the flag (owner, session 12).
+    let legacyAnnounce = #"{"run":{"servedModelName":"qwen27","announceServedName":true}}"#
+    if let ld = legacyAnnounce.data(using: .utf8),
+       let lcfg = try? JSONDecoder().decode(AppConfig.self, from: ld) {
+        check("legacy announceServedName key decodes; the name drives the flag",
+              lcfg.run.servedModelName == "qwen27"
+                && SplashServer.buildArguments(for: lcfg.run).contains("--announce-served-name"))
+    } else {
+        check("legacy announceServedName key decodes; the name drives the flag", false, "decoder threw")
     }
     // The arch gate on the launch copy: knobs (and the state precisions) typed for a model
     // that lacks the memory never reach the engine; the models that have them keep them.
@@ -915,21 +948,6 @@ func runTests() {
           ztext.contains("openai_compatible") && ztext.contains("api_url")
             && ztext.contains("model_parameters") && !ztext.contains("top_k")
             && ztext.contains("interleaved_reasoning"))
-    let cctx = ClientConfigContext(client: .claudeCode, modelID: base.modelID, label: base.label,
-                                   port: base.port, contextTokens: base.contextTokens,
-                                   inputModalities: base.inputModalities, sampling: base.sampling)
-    let ctext = ClientConfigs.text(for: cctx)
-    check("Claude Code: env block, bare base URL (no /v1), no sampling",
-          ctext.contains("ANTHROPIC_BASE_URL") && ctext.contains("http://127.0.0.1:8095\"")
-            && !ctext.contains("/v1") && !ctext.contains("temperature"))
-    let xctx = ClientConfigContext(client: .codex, modelID: base.modelID, label: base.label,
-                                   port: base.port, contextTokens: base.contextTokens,
-                                   inputModalities: base.inputModalities, sampling: base.sampling)
-    let xtext = ClientConfigs.text(for: xctx)
-    check("Codex: TOML provider, responses wire, 90% compact limit",
-          xtext.contains("wire_api = \"responses\"") && xtext.contains("env_key = \"SPLASH_API_KEY\"")
-            && xtext.contains("model_auto_compact_token_limit = 58982")
-            && xtext.contains("model_provider = \"splash\""))
     var offSam = SamplingDefaults()
     offSam.temperature = 0.7; offSam.topP = 0.8; offSam.topK = 20
     offSam.presencePenalty = 1.5; offSam.minP = 0.05
@@ -980,25 +998,31 @@ func runTests() {
     // every client's endpoint (the API has no key; the caption warns about that).
     var lanBase = base
     lanBase.host = "10.0.0.221"
-    let lanClaude = ClientConfigContext(client: .claudeCode, modelID: base.modelID,
-                                        label: base.label, host: "10.0.0.221", port: base.port,
-                                        contextTokens: base.contextTokens,
-                                        inputModalities: base.inputModalities,
-                                        sampling: base.sampling)
+    let lanPi = ClientConfigContext(client: .pi, modelID: base.modelID,
+                                    label: base.label, host: "10.0.0.221", port: base.port,
+                                    contextTokens: base.contextTokens,
+                                    inputModalities: base.inputModalities,
+                                    sampling: base.sampling)
+    let lanZed = ClientConfigContext(client: .zed, modelID: base.modelID,
+                                     label: base.label, host: "10.0.0.221", port: base.port,
+                                     contextTokens: base.contextTokens,
+                                     inputModalities: base.inputModalities,
+                                     sampling: base.sampling)
     check("LAN host reaches every client endpoint",
           ClientConfigs.text(for: lanBase).contains("http://10.0.0.221:8095/v1")
-            && ClientConfigs.text(for: lanClaude).contains("http://10.0.0.221:8095\"")
-            && !ClientConfigs.text(for: lanClaude).contains("127.0.0.1"))
+            && ClientConfigs.text(for: lanPi).contains("http://10.0.0.221:8095/v1")
+            && ClientConfigs.text(for: lanZed).contains("http://10.0.0.221:8095/v1")
+            && !ClientConfigs.text(for: lanPi).contains("127.0.0.1"))
 
     // The served name, when set, replaces the Hub ID in the configs the Provider tab writes.
     let priorID = m.config.run.modelID
     m.config.run.modelID = A
     m.config.run.servedModelName = "qwen27"
-    let stext = m.clientConfigText(for: .claudeCode)
+    let stext = m.clientConfigText(for: .pi)
     check("served name: client configs name the model by it",
           stext.contains("\"qwen27\"") && !stext.contains(A))
     m.config.run.servedModelName = ""
-    let ftext = m.clientConfigText(for: .claudeCode)
+    let ftext = m.clientConfigText(for: .pi)
     check("no served name: the full Hub ID is written as before",
           ftext.contains(A) && !ftext.contains("qwen27"))
     m.config.run.modelID = priorID
@@ -1119,31 +1143,46 @@ func runTests() {
     check("latest mode offline with nothing installed installs the compiled pin",
           latestBootstrap.ensure == true && latestBootstrap.override == nil)
 
-    // Homebrew adoption rows: an engine at or above the wanted build satisfies pinned and
-    // latest without a download; an older one does not; custom never accepts a stand-in;
-    // and latest compares against the RESOLVED newest, not the compiled pin.
+    // Homebrew rows (owner, session 10 — pinned OVERRULES adoption): .pinned pulls and uses the
+    // managed copy at EVERY version relationship — brew never stands in for it (patch-vs-patch
+    // testing needs the exact bytes; start() counts a brew-adapted `current` as not installed
+    // for pinned, which is what forces ensure). .homebrew takes brew at ANY version. LATEST
+    // never adopts — it compares the resolver's answer against what is INSTALLED and keeps it
+    // when nothing is newer. Custom never accepts a stand-in.
     let extPinned = AppModel.enginePlan(mode: .pinned, customOverride: nil, installed: false,
                                         checkUpdate: true, latest: nil, pinnedVersion: PIN, externalVersion: "1.6.0")
-    check("brew engine equal to the pin is adopted, nothing installed",
-          extPinned.external && extPinned.ensure == false, "\(extPinned)")
-    let extNewer = AppModel.enginePlan(mode: .pinned, customOverride: nil, installed: true,
-                                       checkUpdate: true, latest: nil, pinnedVersion: PIN, externalVersion: "1.7.2")
-    check("brew engine newer than the pin is adopted too",
-          extNewer.external && extNewer.ensure == false)
+    check("pinned pulls the managed copy even when brew has the same version",
+          !extPinned.external && extPinned.ensure == true, "\(extPinned)")
+    let extNewerAdopted = AppModel.enginePlan(mode: .pinned, customOverride: nil, installed: false,
+                                              checkUpdate: false, latest: nil, pinnedVersion: PIN, externalVersion: "1.7.2")
+    check("pinned never adopts a NEWER brew copy — the managed pin is what runs",
+          !extNewerAdopted.external && extNewerAdopted.ensure == true, "\(extNewerAdopted)")
     let extOlder = AppModel.enginePlan(mode: .pinned, customOverride: nil, installed: false,
                                        checkUpdate: true, latest: nil, pinnedVersion: PIN, externalVersion: "1.5.0")
     check("brew engine older than the pin installs the managed copy",
           !extOlder.external && extOlder.ensure == true)
     let future = EnginePin(version: "9.9.9", sha256: String(repeating: "c", count: 64),
                            url: "https://github.com/incoai/splash/releases/download/9.9.9/splash-9.9.9-arm64-macos26.tar.gz")
-    let extLatestOk = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
-                                          checkUpdate: false, latest: stale, pinnedVersion: PIN, externalVersion: "1.6.0")
-    check("brew at or above the resolved latest satisfies it",
-          extLatestOk.external && extLatestOk.ensure == false && extLatestOk.override == stale)
+    let equalPin = EnginePin(version: "1.8.0", sha256: String(repeating: "d", count: 64),
+                             url: "https://github.com/incoai/splash/releases/download/1.8.0/splash-1.8.0-arm64-macos26.tar.gz")
+    let extLatestKeep = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
+                                            installedVersion: "1.6.0", checkUpdate: false,
+                                            latest: stale, pinnedVersion: PIN, externalVersion: "1.6.0")
+    check("latest never adopts: brew at or above the resolved newest keeps the installed engine",
+          !extLatestKeep.external && extLatestKeep.ensure == false && extLatestKeep.override == nil,
+          "\(extLatestKeep)")
+    let latestEqual = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
+                                          installedVersion: "1.8.0", checkUpdate: false,
+                                          latest: equalPin, pinnedVersion: PIN, externalVersion: "1.8.0")
+    check("latest with the resolver answer equal to what is installed keeps it — no duplicate download",
+          !latestEqual.external && latestEqual.ensure == false && latestEqual.override == nil,
+          "\(latestEqual)")
     let extLatestOlder = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
-                                             checkUpdate: false, latest: future, pinnedVersion: PIN, externalVersion: "1.6.0")
+                                             installedVersion: "1.6.0", checkUpdate: false,
+                                             latest: future, pinnedVersion: PIN, externalVersion: "1.6.0")
     check("brew older than the resolved latest installs the managed copy",
-          !extLatestOlder.external && extLatestOlder.ensure == true)
+          !extLatestOlder.external && extLatestOlder.ensure == true && extLatestOlder.override == future,
+          "\(extLatestOlder)")
     let extCustom = AppModel.enginePlan(mode: .custom, customOverride: stale, installed: true,
                                         checkUpdate: false, latest: nil, pinnedVersion: PIN, externalVersion: "9.9.9")
     check("custom mode never substitutes the brew engine",
@@ -1160,6 +1199,33 @@ func runTests() {
                                                checkUpdate: false, latest: nil, pinnedVersion: PIN, externalVersion: nil)
     check("homebrew mode without brew and nothing installed installs the pin",
           !brewMissingFresh.external && brewMissingFresh.ensure == true)
+
+    // Custom-pin URL guards (owner UAT, session 10): the two copy-paste mistakes fail before
+    // any download with the fix spelled out; a well-formed asset link passes.
+    check("a .dmg custom URL is blocked before download",
+          EngineInstaller.customURLBlocker("https://github.com/incoai/splash/releases/download/1.7.8/Splash-1.7.8.dmg")?.contains(".tar.gz") == true)
+    check("a #fragment custom URL is blocked — the releases page, not an asset",
+          EngineInstaller.customURLBlocker("https://github.com/incoai/splash/releases#release-1.7.8")?.contains("download link") == true)
+    check("a well-formed asset link passes the guard",
+          EngineInstaller.customURLBlocker("https://github.com/incoai/splash/releases/download/1.7.8/splash-1.7.8-arm64-macos26.tar.gz") == nil)
+
+    // Prefixed-digest tolerance (owner UAT, session 11): GitHub's copy button hands back the
+    // digest with a "sha256:" label and owners paste it verbatim; the custom pin strips the
+    // label so the paste verifies as-is. Raw hex, case and padding land on the same digest.
+    check("a sha256:-prefixed digest normalizes to bare hex",
+          EngineInstaller.normalizedSHA("sha256:6d92a0fdf7b4347e19290519750496b11f365ee4033ed5fdb457a72dc63fa1c2")
+            == "6d92a0fdf7b4347e19290519750496b11f365ee4033ed5fdb457a72dc63fa1c2")
+    check("a bare digest normalizes to itself; case and padding don't matter",
+          EngineInstaller.normalizedSHA("  B7C16546F663A8BA40270951248DB0EE7C72EC482F644FA574CAC30E80A9255A \n")
+            == "b7c16546f663a8ba40270951248db0ee7c72ec482f644fa574cac30e80a9255a")
+    let shaPin = #"{"engineMode":"custom","engineVersionOverride":"1.7.8","engineURLOverride":"https://github.com/incoai/splash/releases/download/1.7.8/splash-1.7.8-arm64-macos26.tar.gz","engineSHA256Override":"sha256:6d92a0fdf7b4347e19290519750496b11f365ee4033ed5fdb457a72dc63fa1c2"}"#
+    if let sp = shaPin.data(using: .utf8),
+       let scfg = try? JSONDecoder().decode(AppConfig.self, from: sp) {
+        check("custom pin with a prefixed sha builds the bare-digest EnginePin",
+              scfg.enginePinOverride()?.sha256 == "6d92a0fdf7b4347e19290519750496b11f365ee4033ed5fdb457a72dc63fa1c2")
+    } else {
+        check("custom pin with a prefixed sha builds the bare-digest EnginePin", false, "decoder threw")
+    }
 
     // Dotted version compare: numeric segments, not lexicographic.
     check("versionOrder is numeric per segment",
@@ -1547,6 +1613,7 @@ func runTests() {
 
     checkClientBadPort()
     checkStartStopRace()
+    checkFailureSurfacing()
     checkCacheRefreshAndQuarantine()
 
     print("\(failures) failure(s), \(skips) skipped")
@@ -1727,7 +1794,7 @@ func checkStockImport() {
     check("effort lands in both places and wins over the Chat's per-model effort",
           c.run.defaultReasoningEffort == "high" && c.sampling.reasoningEffort == "high")
     check("served name takes the first name and reports the drop",
-          c.run.servedModelName == "ink" && c.run.announceServedName
+          c.run.servedModelName == "ink"
             && r.changes.contains { $0.contains("dropped") })
     check("memory knobs ride through", c.run.pleMemory == "2G" && c.run.expertMemory == "off"
           && c.run.sparseKvMemory == "1200M")
@@ -2633,6 +2700,48 @@ func checkStartStopRace() {
     check("start/stop race: phase settles to .stopped after the cancelled start", settled, "\(m2.phase)")
     silent.cancel()
     m2.config.run.modelID = A   // leave the fixture model for any later reader
+}
+
+// MARK: - start-failure surfacing (pure)
+
+// Session 9 (owner): a failed start reads "Failed" with the reason — footer, toolbar slot,
+// taskbar — instead of the plain "Stopped" a user stop reads as. The phase carries the
+// reason; these pin the pure half: the error-line extraction that feeds failureHint's
+// fallback, and the start gate from .failed.
+@MainActor
+func checkFailureSurfacing() {
+    // The extraction: newest error-ish line wins; progress noise carries no marker.
+    let log = [
+        "Fetching 2 files, 32.18 GB, from https://huggingface.co",
+        "Downloading someone/Model: 22.54 of 32.18 GB (70%)",
+        "  File \"splash/serve.py\", line 42, in load_weights",
+        "ValueError: weights shard 3/8 is truncated",
+    ]
+    check("failure reason picks the engine's last error line",
+          AppModel.lastErrorLine(from: log) == "ValueError: weights shard 3/8 is truncated",
+          AppModel.lastErrorLine(from: log) ?? "nil")
+    // Trailing lifecycle notes (no marker) must not displace the error found above them.
+    check("failure reason survives trailing exit notes",
+          AppModel.lastErrorLine(from: log + ["- splash serve launched (pid 42)",
+                                              "- exited (exit, status 1)"])
+              == "ValueError: weights shard 3/8 is truncated")
+    // A runaway line truncates with an ellipsis instead of wrapping the footer.
+    let got = AppModel.lastErrorLine(from: ["Error: " + String(repeating: "x", count: 300)]) ?? ""
+    check("failure reason truncates a runaway error line",
+          got.count == 178 && got.hasSuffix("…"), "\(got.count) chars")
+    // No marker anywhere: nil, and the caller falls back to the bare message.
+    check("failure reason is nil when no line carries an error marker",
+          AppModel.lastErrorLine(from: ["Downloading x: 1 of 2 GB (50%)",
+                                        "Kernel policy: default"]) == nil)
+    // The gate: a failed start offers Start again — the phase carries the reason; canStart
+    // must not strand the user on the failure screen.
+    let m = AppModel()
+    m.phase = .failed("boom")
+    check("a failed start can be retried", m.canStart)
+    m.phase = .starting
+    check("starting blocks a second Start", !m.canStart)
+    m.phase = .stopped
+    check("a clean stop can start", m.canStart)
 }
 
 // MARK: - app self-update resolution (pure)

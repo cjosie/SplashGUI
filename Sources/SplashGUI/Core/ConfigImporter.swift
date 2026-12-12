@@ -103,7 +103,9 @@ struct StockImport {
                                    ? "served name → \(first) (\(names.count - 1) extra names dropped - this app serves one)"
                                    : "served name → \(first)")
                 }
-            case "--announce-served-name" where value == "true": out.run.announceServedName = true; changes.append("report served name")
+            // No longer a setting here (owner, session 12): a served name implies announcement,
+            // so stock's flag needs no mapping — accepted silently, not listed as skipped.
+            case "--announce-served-name": break
             case "--ple-memory": out.run.pleMemory = value; changes.append("PLE memory → \(value)")
             case "--ple-file-cache" where value == "true": out.run.pleFileCache = true; changes.append("PLE file cache on")
             case "--expert-memory": out.run.expertMemory = value; changes.append("expert memory → \(value)")
@@ -204,7 +206,6 @@ struct StockImport {
             || out.run.kvFormat != base.run.kvFormat
             || out.run.languageOnly != base.run.languageOnly
             || out.run.servedModelName != base.run.servedModelName
-            || out.run.announceServedName != base.run.announceServedName
             || out.run.pleMemory != base.run.pleMemory
             || out.run.expertMemory != base.run.expertMemory
             || out.run.sparseKvMemory != base.run.sparseKvMemory

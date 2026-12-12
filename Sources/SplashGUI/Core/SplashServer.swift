@@ -413,8 +413,9 @@ final class SplashServer {
         if config.verifyRowsAll { args += ["--verify-rows", "all"] }
         if !config.servedModelName.isEmpty {
             args += ["--served-model-name", config.servedModelName]
-            // The engine needs a name to announce; the toggle alone passes nothing.
-            if config.announceServedName { args += ["--announce-served-name"] }
+            // A served name IS the name to serve under (owner, session 12): responses report it
+            // and /v1/models lists it first — no separate toggle.
+            args += ["--announce-served-name"]
         }
         if !config.pleMemory.isEmpty { args += ["--ple-memory", config.pleMemory] }
         // Off is the engine default, so only "on" ever rides argv.

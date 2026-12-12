@@ -2,8 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // The Model tab: which model this Mac serves and everything that IS the model — sizing, KV and
-// state precisions, memory knobs, thinking, verification. Tab flow: Engine → Model → Serve →
-// Start (toolbar). Server-wide behavior lives on the Serve tab; engine/SSD/ANE on the Engine tab.
+// state precisions, sampling, reasoning effort, memory knobs, thinking, verification. Tab flow:
+// Engine → Model → Serve → Start (toolbar). Server-wide behavior lives on the Serve tab;
+// engine/SSD/ANE/timing on the Engine tab.
 struct ModelTab: View {
     @EnvironmentObject var model: AppModel
     @State private var showAddLocal = false
@@ -12,25 +13,24 @@ struct ModelTab: View {
         // The server controls (Start/Stop, port, chips, context slot) live in the custom
         // title bar — see ServerToolbarControls in StatusWidgets.swift + RootView.titleBar.
         SettingsPage {
-            SettingsSection("Model") {
-                // Two columns (owner): identity/sizing rows left, precision/knobs right —
-                // same vertical height as one long stack. The stock-Splash import moved to
-                // the ⌘, Settings pane (a one-time thing, not a tab fixture).
-                HStack(alignment: .top, spacing: 20) {
-                    modelColumnLeft
-                    modelColumnRight
-                }
+            // No card chrome (owner, session 10): the whole tab is one block — the border and
+            // title cost ~60 pt of vertical padding and forced the scrollbar at small window
+            // sizes. Columns: identity/sizing/precision + run options left; sampling, reasoning
+            // and vision right — how the model thinks and sees, separate from how it runs. The
+            // stock-Splash import moved to the ⌘, Settings pane (a one-time thing, not a tab fixture).
+            HStack(alignment: .top, spacing: 20) {
+                modelColumnLeft
+                modelColumnRight
             }
-        }
-        .safeAreaInset(edge: .bottom) {
-            logPane
         }
         .sheet(isPresented: $showAddLocal) {
             AddLocalModelSheet().environmentObject(model)
         }
     }
 
-    // Left column: the picker, the identity rows, Auto + sizing, KV and weights.
+    // Left column: the picker, the identity rows, Auto + sizing, KV, weights, the state and
+    // activation precisions, and the model-run options (loop adapter, PLE, expert/sparse-KV
+    // memory, verify rows — each gated per model).
     private var modelColumnLeft: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -109,13 +109,8 @@ struct ModelTab: View {
             // segment; at that value nothing is passed on the command line.
             pickerRow("Weights", $model.config.run.weights, options: [("original", "original"), ("auto", "auto")])
                 .help("How this model's weights load (serve --weights). Original: weights load exactly as on-disk. Auto: BF16/F16 are loaded at Q8_0, about half their memory and the bytes a token reads. Smaller tensors and MXFP8 tensors are left alone. Restart to apply.")
-        }
-    }
-
-    // Right column: precision pickers, thinking knobs, capability-conditional memory fields
-    // and the two serve toggles.
-    private var modelColumnRight: some View {
-        VStack(alignment: .leading, spacing: 10) {
+            // The state/activation precisions moved back from the right column (owner, session
+            // 10): they belong with the other sizing/precision rows.
             if model.memoryKnobs.state {
                 pickerRow("Recurrent state", $model.config.run.stateFormat, options: [("fp32", "fp32"), ("bf16", "bf16")])
                     .help("Storage precision of the running requests' recurrent state (serve --state-format). bf16 halves each state's memory; cached states store int8 codes in either format unless Cached state below says exact. Restart to apply.")
@@ -124,14 +119,8 @@ struct ModelTab: View {
             }
             pickerRow("Activations", $model.config.run.activations, options: [("engine default", ""), ("auto", "auto"), ("bf16", "bf16")])
                 .help("Activation precision (serve --activations). engine default: the model's own, bf16 for Inkling-2 and Qwen4-35B-A3B, auto for every other model, where auto rounds activations to 8 bits on the GPUs that multiply twice as fast that way (M5 and later). bf16 keeps every activation bf16, for evaluations and bf16 parity. Restart to apply.")
-            LabeledField("Thinking budget", $model.config.run.thinkingTokenBudget, width: 150)
-                .help("Thinking tokens for requests that set no budget of their own, e.g. 16384; when it runs out the thinking closes and the answer follows. Blank means no cap (the engine default). Restart to apply.")
-            LabeledField("Thinking end text", $model.config.run.thinkingEndText, width: 220, prompt: "engine default")
-                .help("Text that ends thinking where the thinking budget runs out (serve --thinking-end-text), e.g. a sentence that turns to the answer, then </think> as its last token. Blank leaves the close the model's chat template writes. Restart to apply.")
-            if model.capabilityFlags.strictThinking {
-                Toggle("Finish thinking", isOn: $model.config.run.strictThinking)
-                    .help("Never let a reply end inside its opening thinking block (serve --strict-thinking): while the thinking is open, a stop token cannot end the output, so the answer always follows the reasoning. Off is the engine default. Restart to apply.")
-            }
+            // The run options moved from the right column (owner, session 10): how the model
+            // runs, not how it thinks.
             if model.capabilityFlags.loops {
                 LabeledField("Loop adapter", $model.config.run.loopAdapter, width: 220, prompt: "owner/repo:folder")
                     .help("A looped-Qwen4 adapter's folder (serve --loop-adapter), local or a Hub repository as OWNER/REPO:FOLDER. Example: sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2 runs the loop it names over this Qwen4-35B-A3B model, repeating its middle layers two or three times a token. Blank serves the model unlooped. Restart to apply.")
@@ -152,6 +141,107 @@ struct ModelTab: View {
             }
             Toggle("Verify all draft rows", isOn: $model.config.run.verifyRowsAll)
                 .help("Decode-verify every row of each draft block instead of a learned subset. A MoE model's greedy and seeded outputs then repeat run to run, like a dense model's; the full check costs some decode speed. Off leaves it to the engine. Restart to apply.")
+        }
+    }
+
+    // Right column — how the model thinks and sees (owner, session 10): the sampling fields
+    // (they ride the model profile; the client configs that carry them are on Serve), the effort
+    // pickers, thinking knobs and language-only. The run options live in the left column.
+    private var modelColumnRight: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // The per-request sampling fields (moved from Serve's Client configs, owner session
+            // 10): each edit rides the model profile AND mirrors into the serve sampling defaults.
+            HStack(spacing: 6) {
+                Button("Reset to model card") { model.resetModelProfile() }
+                    .buttonStyle(.link)
+                    .help(resetHelp)
+                Spacer()
+            }
+            SamplingFieldRow(label: "Temperature",
+                             value: clamped(model.samplingBinding("temperature", \.temperature), 0...2),
+                             enabled: model.serveClient.carries(.temperature),
+                             help: "Sampling temperature, 0 = greedy (deterministic). Every model card in the catalog recommends 1.0 for thinking mode, and the app starts there. Written into the client config and mirrored as the serve default; each model keeps its own value.")
+            SamplingFieldRow(label: "Top-p",
+                             value: clamped(model.samplingBinding("top_p", \.topP), 0...1),
+                             enabled: model.serveClient.carries(.topP),
+                             help: "Nucleus sampling cutoff: keep the smallest set of tokens whose probabilities sum to top-p. The model cards recommend 0.95.")
+            SamplingFieldRow(label: "Top-k",
+                             value: clamped(Binding(
+                                get: { Double(model.config.sampling.topK) },
+                                set: {
+                                    let k = Int($0.rounded())
+                                    model.config.sampling.topK = k
+                                    model.setSamplingDefault("top_k", String(k))
+                                }), 1...100),
+                             digits: 0,
+                             enabled: model.serveClient.carries(.topK),
+                             help: "Keep only the k most likely tokens before sampling. The model cards recommend 20; Splash honours larger values (verified to 200).")
+            SamplingFieldRow(label: "Presence penalty",
+                             value: clamped(model.samplingBinding("presence_penalty", \.presencePenalty), -2...2),
+                             enabled: model.serveClient.carries(.presencePenalty),
+                             help: "Penalizes tokens that have already appeared, which curbs repetition. Splash accepts −2 to 2. The Qwen3.8 card asks for 1.5 with thinking off.")
+            SamplingFieldRow(label: "Min-p",
+                             value: clamped(model.samplingBinding("min_p", \.minP), 0...1),
+                             enabled: model.serveClient.carries(.minP),
+                             help: "Drops tokens whose probability is below this fraction of the most likely token's. Splash accepts 0 to 1. The Bonsai card asks for 0.05 in thinking mode.")
+            HStack(spacing: 10) {
+                Text("Seed")
+                    .lineLimit(1)
+                    .frame(width: samplingLabelWidth, alignment: .leading)
+                OptionalNumberField(value: $model.config.sampling.seed, placeholder: "random", fallback: 42)
+                    .disabled(!model.serveClient.carries(.seed))
+                    .opacity(model.serveClient.carries(.seed) ? 1 : 0.4)
+                Spacer()
+            }
+            .help("Fixed seed reproduces outputs, reliably only when the request runs alone with identical cached prefixes; concurrency changes batching and can change results. Written into the OpenCode config's model options and Pi's samplingParams.")
+            if let off = cardOffLinkLabel {
+                HStack(spacing: 6) {
+                    Button(off) { model.applyCardOffSampling() }
+                        .buttonStyle(.link)
+                        .help(cardOffLinkHelp)
+                    Spacer()
+                }
+            }
+            // The effort pickers moved from Serve's "Effort & serve sampling" (owner, session
+            // 10): the default rides the model profile; the override is the global force-every-
+            // request flag that sits beside it.
+            HStack(spacing: 6) {
+                Text("Default reasoning effort")
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Picker("Default reasoning effort", selection: model.reasoningEffortBinding) {
+                    Text("model default").tag(String?.none)
+                    ForEach(model.supportedEfforts, id: \.self) { e in
+                        Text(e).tag(String?.some(e))
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .help("The effort Splash uses for requests that don't set one, such as the web chat on Default or OpenCode with no variant picked. Clients that ask for an effort get what they ask for, and Anthropic-style clients like Claude Code always say. Every model keeps its own (it rides the model profile). Restart to apply.")
+                Spacer()
+            }
+            HStack(spacing: 6) {
+                Text("Override reasoning effort")
+                    .fixedSize(horizontal: true, vertical: false)
+                Picker("Override reasoning effort", selection: $model.config.run.reasoningEffortOverride) {
+                    Text("off").tag("")
+                    ForEach(CatalogModel.allEfforts, id: \.self) { e in
+                        Text(e).tag(e)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .help("Force one reasoning effort on EVERY chat/responses/messages request whatever the request itself asks (serve --reasoning-effort); none turns thinking off. Leave off for normal use. It overrules the clients above, which is rarely what you want. The engine refuses both at once, so setting the override holds the Default effort back while it is on. Restart to apply.")
+                Spacer()
+            }
+            LabeledField("Thinking budget", $model.config.run.thinkingTokenBudget, width: 150)
+                .help("Thinking tokens for requests that set no budget of their own, e.g. 16384; when it runs out the thinking closes and the answer follows. Blank means no cap (the engine default). Restart to apply.")
+            LabeledField("Thinking end text", $model.config.run.thinkingEndText, width: 220, prompt: "engine default")
+                .help("Text that ends thinking where the thinking budget runs out (serve --thinking-end-text), e.g. a sentence that turns to the answer, then </think> as its last token. Blank leaves the close the model's chat template writes. Restart to apply.")
+            if model.capabilityFlags.strictThinking {
+                Toggle("Finish thinking", isOn: $model.config.run.strictThinking)
+                    .help("Never let a reply end inside its opening thinking block (serve --strict-thinking): while the thinking is open, a stop token cannot end the output, so the answer always follows the reasoning. Off is the engine default. Restart to apply.")
+            }
             Toggle("Language only (skip vision)", isOn: $model.config.run.languageOnly)
                 .help("Serve text only: skips loading the vision projector, saving memory. Restart to apply.")
         }
@@ -174,6 +264,35 @@ struct ModelTab: View {
             .fixedSize()
             Spacer()
         }
+    }
+
+    // Shown only when thinking is actually off AND the model is in the catalog, i.e. only where
+    // there is a card to quote.
+    private var cardOffLinkLabel: String? {
+        guard model.config.sampling.reasoningEffort == "none", let e = model.catalogEntry else { return nil }
+        return String(format: "card set for thinking off: %.2f / %.2f / %d · presence %.1f",
+                      e.cardOffTemperature, e.cardOffTopP, e.cardOffTopK, e.cardOffPresencePenalty)
+    }
+
+    private var cardOffLinkHelp: String {
+        guard let e = model.catalogEntry else { return "" }
+        return String(format: "Your model card recommends this set when thinking is off: temperature %.2f, top-p %.2f, top-k %d and presence penalty %.1f. Nothing changes until you click it.",
+                      e.cardOffTemperature, e.cardOffTopP, e.cardOffTopK, e.cardOffPresencePenalty)
+    }
+
+    private var resetHelp: String {
+        let serve = " Reasoning effort goes back to model default, Auto goes back on, and language-only resets with it. Other models keep their own settings."
+        if let e = model.catalogEntry {
+            return "Forget this model's saved settings and go back to its card: temperature \(e.cardTemperature), top-p \(e.cardTopP), top-k \(e.cardTopK), presence \(e.cardPresencePenalty), min-p \(e.cardMinP)." + serve
+        }
+        return "Forget this model's saved settings and go back to the shipped defaults: the sampling every card in the catalog publishes." + serve
+    }
+
+    private func clamped(_ value: Binding<Double>, _ range: ClosedRange<Double>) -> Binding<Double> {
+        Binding(
+            get: { value.wrappedValue },
+            set: { value.wrappedValue = snap($0, range: range) }
+        )
     }
 
     private func modelRow(label: String, id: String) -> some View {
@@ -310,45 +429,6 @@ struct ModelTab: View {
             set: { if !model.config.run.auto { model.config.run.kvFormat = $0 } }
         )
     }
-
-    @ViewBuilder
-    private var logPane: some View {
-        VStack(spacing: 0) {
-            Divider()
-            ZStack(alignment: .topTrailing) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        Text(model.logTail.isEmpty
-                             ? "no log output yet"
-                             : model.logTail.joined(separator: "\n"))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(model.logTail.isEmpty ? .tertiary : .secondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                            .id("logEnd")
-                    }
-                    .frame(height: 170)
-                    .onChange(of: model.logTail.count) {
-                        proxy.scrollTo("logEnd", anchor: .bottom)
-                    }
-                }
-                if !model.logTail.isEmpty {
-                    Button {
-                        let text = model.logTail.joined(separator: "\n")
-                        copyToClipboard(text)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Copy the log to the clipboard")
-                    .help("Copy the log to the clipboard")
-                    .padding(6)
-                }
-            }
-        }
-        .background(.bar)
-    }
 }
 
 struct LabeledField: View {
@@ -357,9 +437,11 @@ struct LabeledField: View {
     // the title is too long to fit the field's width.
     var prompt: String
     @Binding var text: String
-    var width: CGFloat
+    // nil = the field fills the row to the container's edge (the ⌘, pane's custom-pin URL/SHA
+    // rows, owner); a number pins it, as every tab caller does.
+    var width: CGFloat?
 
-    init(_ title: String, _ text: Binding<String>, width: CGFloat, prompt: String? = nil) {
+    init(_ title: String, _ text: Binding<String>, width: CGFloat? = nil, prompt: String? = nil) {
         self.title = title
         self.prompt = prompt ?? title
         self._text = text
@@ -371,12 +453,19 @@ struct LabeledField: View {
             Text(title)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-            TextField(prompt, text: $text)
-                .labelsHidden()
-                .textFieldStyle(.roundedBorder)
-                .frame(width: width)
-                .font(.system(.body, design: .monospaced))
+            if let width {
+                field.frame(width: width)
+            } else {
+                field.frame(maxWidth: .infinity)
+            }
         }
+    }
+
+    private var field: some View {
+        TextField(prompt, text: $text)
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .font(.system(.body, design: .monospaced))
     }
 }
 
@@ -547,5 +636,76 @@ struct AddLocalModelSheet: View {
         guard model.saveModel(id: apiID, label: label, path: path, mmproj: mmproj) else { return }
         model.selectModelID(apiID)
         dismiss()
+    }
+}
+
+// The sampling rows' label width, shared by every field so they align.
+private let samplingLabelWidth: CGFloat = 112
+
+// One sampling row: label (112 pt, shared so the fields align) + numeric text field, greyed
+// when the selected client cannot carry the value.
+// Local draft text, committed on Enter or focus loss — deliberately not TextField(value:format:).
+// While the server runs, the 1s status poll republishes AppModel, and every redraw re-parses a
+// formatted field editor mid-keystroke: a half-typed value came back as a bare integer ("0.7" → 7)
+// and the caller's clamp then pinned it to the range ceiling, which is why temperature showed 2.
+// Editing while stopped was fine only because nothing was repainting the field.
+private struct SamplingFieldRow: View {
+    let label: String
+    @Binding var value: Double
+    var digits: Int = 2
+    let enabled: Bool
+    let help: String
+
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .lineLimit(1)
+                .frame(width: samplingLabelWidth, alignment: .leading)
+            TextField("", text: $draft)
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 90)
+                .monospacedDigit()
+                .disabled(!enabled)
+                .opacity(enabled ? 1 : 0.4)
+                .focused($focused)
+                .onSubmit(commit)
+                .onChange(of: focused) { _, editing in
+                    if !editing { commit() }
+                }
+            Spacer()
+        }
+        .help(help)
+        .onAppear { draft = Self.text(value, digits: digits) }
+        // Focused means the typing belongs to the user; otherwise the field follows the model,
+        // since model switches, card resets and per-model profiles all rewrite these values.
+        .onChange(of: value) { _, new in
+            if !focused { draft = Self.text(new, digits: digits) }
+        }
+    }
+
+    private func commit() {
+        let typed = draft.trimmingCharacters(in: .whitespaces)
+                            .replacingOccurrences(of: ",", with: ".")
+        guard let parsed = Double(typed) else {
+            draft = Self.text(value, digits: digits)   // not a number: restore the current value
+            return
+        }
+        value = parsed                                 // the caller's binding clamps to its range
+        draft = Self.text(value, digits: digits)
+    }
+
+    // "1", "0.95", "0.7" — trailing zeros trimmed, so the display matches what the formatted
+    // field used to show (fractionLength 0...digits).
+    private static func text(_ v: Double, digits: Int) -> String {
+        let s = String(format: "%.\(digits)f", v)
+        guard digits > 0, s.contains(".") else { return s }
+        var out = Substring(s)
+        while out.last == "0" { out = out.dropLast() }
+        if out.last == "." { out = out.dropLast() }
+        return String(out)
     }
 }

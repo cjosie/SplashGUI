@@ -1,13 +1,11 @@
 import Foundation
 
 // The coding clients the Serve tab writes configs for. The OpenCode shape mirrors the engine's
-// own connector (install/clients.py _opencode, engine 1.5.0, unchanged since 1.3.2); Claude Code
-// and Codex mirror _claude and _codex. Zed's shape is from its current docs.
+// own connector (install/clients.py _opencode, engine 1.5.0, unchanged since 1.3.2). Zed's shape
+// is from its current docs; Pi mirrors the engine's `splash pi` connector.
 enum ProviderClient: String, CaseIterable, Identifiable {
     case opencode = "OpenCode"
     case zed = "Zed"
-    case claudeCode = "Claude Code"
-    case codex = "Codex"
     case pi = "Pi"
 
     var id: String { rawValue }
@@ -15,7 +13,7 @@ enum ProviderClient: String, CaseIterable, Identifiable {
     // The client tabs/pickers list alphabetically by display name — one canonical order for
     // every consumer, not the declaration order.
     static var allCases: [ProviderClient] {
-        [opencode, zed, claudeCode, codex, pi].sorted { $0.rawValue < $1.rawValue }
+        [opencode, zed, pi].sorted { $0.rawValue < $1.rawValue }
     }
 
     var tooltip: String {
@@ -24,13 +22,12 @@ enum ProviderClient: String, CaseIterable, Identifiable {
 
     // Which sampling fields actually reach this client's requests. OpenCode merges the model's
     // `body` into the request body verbatim (V2; verified live against 2.2.2 with an echo
-    // server); Zed carries temperature only (agent.model_parameters); Claude Code, Codex and
-    // Pi expose no sampling knobs — their requests set what they themselves want.
+    // server); Zed carries temperature only (agent.model_parameters); Pi carries the full set
+    // (samplingParams, plus the thinking-off set beside them).
     func carries(_ field: SamplingField) -> Bool {
         switch self {
         case .opencode: return true
         case .zed: return field == .temperature
-        case .claudeCode, .codex: return false
         case .pi: return true
         }
     }
@@ -39,8 +36,6 @@ enum ProviderClient: String, CaseIterable, Identifiable {
         switch self {
         case .opencode: return "opencode.json: add this providers block; your model and agent defaults stay untouched"
         case .zed: return "settings.json for Zed (AI section)"
-        case .claudeCode: return "settings.json: the env block for ~/.claude/settings.json"
-        case .codex: return "config.toml for ~/.codex/config.toml"
         case .pi: return "models.json: merge this providers block into ~/.pi/agent/models.json"
         }
     }
@@ -49,8 +44,6 @@ enum ProviderClient: String, CaseIterable, Identifiable {
         switch self {
         case .opencode: return "opencode-splash.json"
         case .zed: return "zed-splash-settings.json"
-        case .claudeCode: return "claude-code-splash-env.json"
-        case .codex: return "codex-splash-config.toml"
         case .pi: return "pi-splash-models.json"
         }
     }
@@ -89,8 +82,6 @@ enum ClientConfigs {
         switch ctx.client {
         case .opencode: return opencode(ctx)
         case .zed: return zed(ctx)
-        case .claudeCode: return claudeCode(ctx)
-        case .codex: return codex(ctx)
         case .pi: return pi(ctx)
         }
     }
@@ -219,44 +210,6 @@ enum ClientConfigs {
                                                    "temperature": ctx.sampling.temperature]]]
         }
         return json(root)
-    }
-
-    // MARK: - Claude Code
-
-    private static func claudeCode(_ ctx: ClientConfigContext) -> String {
-        // Mirrors the engine connector's _claude environment. ANTHROPIC_BASE_URL takes the bare
-        // server URL (Claude Code appends /v1/messages itself); no sampling fields — Claude Code sets its own.
-        let env: [String: Any] = [
-            "ANTHROPIC_BASE_URL": "http://\(ctx.host):\(ctx.port)",
-            "ANTHROPIC_AUTH_TOKEN": "local",
-            "ANTHROPIC_MODEL": ctx.modelID,
-            "ANTHROPIC_DEFAULT_OPUS_MODEL": ctx.modelID,
-            "ANTHROPIC_DEFAULT_SONNET_MODEL": ctx.modelID,
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL": ctx.modelID,
-            "ANTHROPIC_SMALL_FAST_MODEL": ctx.modelID,
-            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": String(ctx.contextTokens),
-            "CLAUDE_CODE_AUTO_COMPACT_WINDOW": String(ctx.contextTokens),
-        ]
-        return json(["env": env])
-    }
-
-    // MARK: - Codex
-
-    private static func codex(_ ctx: ClientConfigContext) -> String {
-        // Mirrors the engine connector's _codex -c overrides; wire_api = responses (Codex speaks /v1/responses, which Splash serves).
-        """
-        model = "\(ctx.modelID)"
-        model_provider = "splash"
-        model_context_window = \(ctx.contextTokens)
-        model_auto_compact_token_limit = \(ctx.contextTokens * 9 / 10)
-        web_search = "disabled"
-
-        [model_providers.splash]
-        name = "Splash"
-        base_url = "http://\(ctx.host):\(ctx.port)/v1"
-        env_key = "SPLASH_API_KEY"
-        wire_api = "responses"
-        """
     }
 
     // MARK: - Pi

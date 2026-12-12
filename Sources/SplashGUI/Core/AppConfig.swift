@@ -37,10 +37,9 @@ struct RunConfig: Codable, Equatable {
     // engine's learned verify budget.
     var verifyRowsAll: Bool = false
     // An additional API model name (e.g. qwen27) so client configs stay short and stable across
-    // quants. It names this model, so it swaps with the profile like the serve fields.
+    // quants. It names this model, so it swaps with the profile like the serve fields. Setting a
+    // name IS choosing the name to serve under: responses report it (session 12 — no toggle).
     var servedModelName: String = ""
-    // Report the served name in responses and /v1/models; off keeps the loaded model ID.
-    var announceServedName: Bool = false
     // The arch-specific memory knobs: PLE and sparse-KV belong to Qwen3.8-Flash-Next GGUFs, expert
     // slots to MoE rows. The Model tab shows only what the selected model has, and the launch path
     // clears the rest, so a typed value never reaches a model without that memory.
@@ -120,7 +119,8 @@ struct RunConfig: Codable, Equatable {
     // describes the server stays here.
     // Serve-default sampling for requests that name none (repeatable --sampling-default
     // NAME=VALUE; NAME is one of the engine's seven SAMPLING_FIELDS). Empty entries dropped at
-    // launch. Distinct from the app's SamplingDefaults, which are what THIS app sends per request.
+    // launch. The app's five sampling fields mirror their names here on every UI-driven edit
+    // (AppModel.syncSamplingDefaults); other names stay manual.
     var samplingDefaults: [String] = []
     // The effort of EVERY request whatever it asks (serve --reasoning-effort). "" = off. The
     // engine mutually excludes it with --default-reasoning-effort, so when this is set
@@ -169,7 +169,7 @@ struct RunConfig: Codable, Equatable {
         case modelID, port, auto, maxContext, maxMemory, kvFormat, maxCacheDisk
         case languageOnly, decodeShare, showWebUI, lanAccess, defaultReasoningEffort
         case idleRelease, persistentCache, offline, thinkingTokenBudget, verifyRowsAll
-        case servedModelName, announceServedName, pleMemory, expertMemory, sparseKvMemory, pleFileCache
+        case servedModelName, pleMemory, expertMemory, sparseKvMemory, pleFileCache
         case allowedHosts, allowedOrigins, apiKey, maxCacheDiskWrites, cacheDir, cacheHistorySpacing
         case samplingDefaults, reasoningEffortOverride, chatTemplateFile
         case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout
@@ -202,7 +202,6 @@ struct RunConfig: Codable, Equatable {
             ?? d.thinkingTokenBudget
         verifyRowsAll = try c.decodeIfPresent(Bool.self, forKey: .verifyRowsAll) ?? d.verifyRowsAll
         servedModelName = try c.decodeIfPresent(String.self, forKey: .servedModelName) ?? d.servedModelName
-        announceServedName = try c.decodeIfPresent(Bool.self, forKey: .announceServedName) ?? d.announceServedName
         pleMemory = try c.decodeIfPresent(String.self, forKey: .pleMemory) ?? d.pleMemory
         expertMemory = try c.decodeIfPresent(String.self, forKey: .expertMemory) ?? d.expertMemory
         sparseKvMemory = try c.decodeIfPresent(String.self, forKey: .sparseKvMemory) ?? d.sparseKvMemory
@@ -363,7 +362,6 @@ struct ModelProfile: Codable, Equatable {
     // The served API name names this model, so it belongs to the profile: switching models
     // must not carry "qwen27" over to a different model's client configs.
     var servedModelName: String = ""
-    var announceServedName: Bool = false
     // The arch-specific memory knobs and the two serve-wide guards used to be global; they are
     // per-model now, so a value typed for one model does not ride over to another on a switch.
     var pleMemory: String = ""
@@ -389,7 +387,7 @@ struct ModelProfile: Codable, Equatable {
 
     init(sampling: SamplingDefaults, auto: Bool, maxContext: String,
          maxMemory: String, kvFormat: String, languageOnly: Bool,
-         servedModelName: String, announceServedName: Bool,
+         servedModelName: String,
          pleMemory: String, expertMemory: String, sparseKvMemory: String,
          pleFileCache: Bool,
          thinkingTokenBudget: String, verifyRowsAll: Bool,
@@ -403,7 +401,6 @@ struct ModelProfile: Codable, Equatable {
         self.kvFormat = kvFormat
         self.languageOnly = languageOnly
         self.servedModelName = servedModelName
-        self.announceServedName = announceServedName
         self.pleMemory = pleMemory
         self.expertMemory = expertMemory
         self.sparseKvMemory = sparseKvMemory
@@ -421,7 +418,7 @@ struct ModelProfile: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case sampling, auto, maxContext, maxMemory, kvFormat, languageOnly
-        case servedModelName, announceServedName
+        case servedModelName
         case pleMemory, expertMemory, sparseKvMemory, pleFileCache, thinkingTokenBudget, verifyRowsAll
         case weights, stateFormat, cachedStates, activations, thinkingEndText
         case strictThinking, loopAdapter
@@ -437,7 +434,6 @@ struct ModelProfile: Codable, Equatable {
         kvFormat = try c.decodeIfPresent(String.self, forKey: .kvFormat) ?? d.kvFormat
         languageOnly = try c.decodeIfPresent(Bool.self, forKey: .languageOnly) ?? d.languageOnly
         servedModelName = try c.decodeIfPresent(String.self, forKey: .servedModelName) ?? d.servedModelName
-        announceServedName = try c.decodeIfPresent(Bool.self, forKey: .announceServedName) ?? d.announceServedName
         pleMemory = try c.decodeIfPresent(String.self, forKey: .pleMemory) ?? d.pleMemory
         expertMemory = try c.decodeIfPresent(String.self, forKey: .expertMemory) ?? d.expertMemory
         sparseKvMemory = try c.decodeIfPresent(String.self, forKey: .sparseKvMemory) ?? d.sparseKvMemory
@@ -460,7 +456,6 @@ struct ModelProfile: Codable, Equatable {
                      maxMemory: config.run.maxMemory, kvFormat: config.run.kvFormat,
                      languageOnly: config.run.languageOnly,
                      servedModelName: config.run.servedModelName,
-                     announceServedName: config.run.announceServedName,
                      pleMemory: config.run.pleMemory,
                      expertMemory: config.run.expertMemory,
                      sparseKvMemory: config.run.sparseKvMemory,
@@ -702,7 +697,9 @@ struct AppConfig: Codable, Equatable {
         // The URL is fetched, not named, so "/" is legitimate there; a ".." segment or a
         // leading dot (a relative path) is not.
         guard !engineURLOverride.contains(".."), !engineURLOverride.hasPrefix(".") else { return nil }
-        return EnginePin(version: engineVersionOverride, sha256: engineSHA256Override,
+        // The sha may be pasted with GitHub's "sha256:" label attached (owner UAT, session
+        // 11); normalizedSHA strips it so the verbatim copy-paste verifies as-is.
+        return EnginePin(version: engineVersionOverride, sha256: EngineInstaller.normalizedSHA(engineSHA256Override),
                          url: engineURLOverride)
     }
 
@@ -716,7 +713,6 @@ struct AppConfig: Codable, Equatable {
         run.kvFormat = profile.kvFormat
         run.languageOnly = profile.languageOnly
         run.servedModelName = profile.servedModelName
-        run.announceServedName = profile.announceServedName
         run.pleMemory = profile.pleMemory
         run.expertMemory = profile.expertMemory
         run.sparseKvMemory = profile.sparseKvMemory

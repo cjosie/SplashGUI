@@ -94,6 +94,15 @@ final class EngineInstaller: ObservableObject {
         _ = v
     }
 
+    // Adoption itself is static (runCLI shares it) and cannot publish; this wraps it so the
+    // installed version republishes too — without it the Engine tab's line keeps whatever
+    // `current` pointed at when the app launched, and start/stop can never cycle it
+    // (owner UAT, session 10).
+    func adoptExternal() throws {
+        try Self.adoptExternalEngine()
+        installedVersion = Self.currentReleaseVersion()
+    }
+
     static func currentReleaseVersion() -> String? {
         let rel = currentLink.appendingPathComponent("release.json")
         guard let data = try? Data(contentsOf: rel),
@@ -110,19 +119,44 @@ final class EngineInstaller: ObservableObject {
         FileManager.default.isExecutableFile(atPath: pythonPath.path)
     }
 
+    // Pure guard for custom pins: the two copy-paste mistakes that cannot serve the payload
+    // (owner UAT, session 10 — a releases-page link with a #fragment and a .dmg's sha were fed
+    // in). Fail before any download, with the fix spelled out.
+    nonisolated static func customURLBlocker(_ url: String) -> String? {
+        if url.lowercased().hasSuffix(".dmg") {
+            return "Custom pin URL ends in .dmg — the installer needs the release's .tar.gz asset link."
+        }
+        if url.contains("#") {
+            return "Custom pin URL has a #fragment — that addresses the releases page; use the asset's download link (right-click the asset → Copy link address)."
+        }
+        return nil
+    }
+
+    // GitHub presents digests with a "sha256:" label and a copy button, and owners paste that
+    // verbatim (UAT, session 11 — the prefixed paste failed verification until stripped by
+    // hand). Strip any "label:" prefix and padding so the paste works as-is; the digest itself
+    // is still verified byte-for-byte against the download. Raw hex passes through unchanged.
+    nonisolated static func normalizedSHA(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let colon = trimmed.firstIndex(of: ":") else { return trimmed }
+        return String(trimmed[trimmed.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+    }
+
     func ensureInstalled(port: Int, override: EnginePin? = nil) async throws {
+        if let override, let problem = Self.customURLBlocker(override.url) {
+            throw InstallError.preflight(problem)
+        }
         await MainActor.run { self.step = .checking; self.progress = 0 }
         let pin = override ?? Self.defaultPin
         await MainActor.run { self.resolvedVersion = pin.version }
 
-        // Reuse when `current` already runs exactly this pin's version from the right place:
-        // this pin's own directory, or the adopted Homebrew payload (a same-version override
-        // from ANOTHER URL must still install into its own dir, so overrides never match the
-        // external path).
+        // Reuse only this pin's own managed directory — pinned mode pulls and uses what's
+        // specified (owner, session 10): a brew payload at the same version no longer stands in
+        // for the managed download. (.homebrew adopts through the plan's external path before
+        // ensureInstalled is reached; .latest always passes an override.)
         let currentDest = try? Self.fm.destinationOfSymbolicLink(atPath: Self.currentLink.path)
         if let have = Self.currentReleaseVersion(), have == pin.version, Self.isInstalled,
-           currentDest == Self.dirName(for: pin)
-             || (override == nil && currentDest == Self.externalEngineRoot.path) {
+           currentDest == Self.dirName(for: pin) {
             await MainActor.run { self.installedVersion = have; self.step = .ready }
             return
         }
@@ -149,7 +183,7 @@ final class EngineInstaller: ObservableObject {
             await MainActor.run { self.step = .verifying; self.progress = 1.0 }
             let got = try Self.sha256(of: stagedTar)
             guard got.caseInsensitiveCompare(pin.sha256) == .orderedSame else {
-                throw InstallError.preflight("Downloaded engine failed checksum (expected \(pin.sha256.prefix(12))…, got \(got.prefix(12))…).")
+                throw InstallError.preflight("Downloaded engine failed checksum (expected \(pin.sha256.prefix(12))…, got \(got.prefix(12))…). The URL must serve the tarball itself — a releases-page link or a different asset won't — and the sha256 must be the one for that asset.")
             }
 
             await MainActor.run { self.step = .extracting }
@@ -403,8 +437,8 @@ extension EngineInstaller {
     // Headless install for `SplashGUI --install-engine` — drives the same flow and exits 0/1.
     static func runCLI(port: Int) -> Int32 {
         setbuf(stdout, nil)
-        // Same preference as the GUI: a Homebrew engine at or above the pin is adopted
-        // instead of downloading a duplicate payload.
+        // CLI-only preference (the GUI's pinned mode no longer adopts — owner, session 10):
+        // a Homebrew engine at or above the pin is adopted instead of downloading a duplicate.
         if let ext = externalEngineVersion(),
            shouldAdoptExternal(ext, wanted: defaultPin.version) {
             do {

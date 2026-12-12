@@ -459,7 +459,7 @@ final class TaskbarController: NSObject {
         switch model.phase {
         case .ready: return .systemGreen
         case .starting, .stopping: return .systemYellow
-        case .exited, .stopped: return .systemRed
+        case .exited, .failed, .stopped: return .systemRed
         }
     }
 
@@ -495,6 +495,9 @@ final class TaskbarController: NSObject {
         case .starting: return "Starting…"
         case .stopping: return "Stopping…"
         case .exited(let why): return "Exited: \(why)"
+        // The reason leads here (owner, session 9): the menu's width is too narrow for
+        // model + reason, and why it failed matters more than which model.
+        case .failed(let why): return "Failed · \(why)"
         case .stopped:
             // Name the configured model so the user can eyeball "yes, that's the one I set up"
             // before hitting Start (owner).

@@ -168,7 +168,9 @@ struct ServerToolbarControls: View {
                 Text(slotStatusLabel)
                     .font(.caption)
                     .lineLimit(1)
-                    .foregroundStyle(.secondary)
+                    // A failed start reads red here too (owner, session 9): the footer
+                    // beside it carries the full reason.
+                    .foregroundStyle(model.isFailed ? .red : .secondary)
                 ProgressView(value: 0)
                     .progressViewStyle(.linear)
             }
@@ -183,6 +185,7 @@ struct ServerToolbarControls: View {
         case .ready: return "Waiting for status…"   // up, first poll not in yet
         case .stopping: return "Stopping…"
         case .exited: return "Exited"
+        case .failed: return "Failed"
         default: return "Stopped"
         }
     }

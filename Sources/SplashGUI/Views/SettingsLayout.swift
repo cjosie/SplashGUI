@@ -31,14 +31,16 @@ func autoAwareText(_ typed: Binding<String>, _ autoValue: String, auto: Bool) ->
 // letting the cards fill the detail column.
 struct SettingsPage<Content: View>: View {
     private let content: Content
+    private let spacing: CGFloat
 
-    init(@ViewBuilder content: () -> Content) {
+    init(spacing: CGFloat = 20, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
         self.content = content()
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: spacing) {
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -7,6 +7,11 @@ enum ServerPhase: Equatable {
     case ready
     case stopping
     case exited(String)
+    // A start was attempted and could not complete — the engine died before becoming
+    // ready, or launch was refused (port taken, install failed, validation). The string
+    // is the reason: the footer reads "Failed: <why>" and the toolbar slot goes red
+    // (owner, session 9). Distinct from .stopped, which reads as a clean user stop.
+    case failed(String)
 }
 
 @MainActor
@@ -67,7 +72,7 @@ final class AppModel: ObservableObject {
     @Published var phase: ServerPhase = .stopped
     // Serve tab's picker state lives here, not in @State: the sidebar's un-keyed switch
     // destroys and recreates tab views on every hop, which reset per-tab @State.
-    @Published var serveClient: ProviderClient = .opencode
+    @Published var serveClient: ProviderClient = .pi
     @Published var serveUseLAN: Bool = false
     @Published var logTail: [String] = []
     @Published var status: StatusSnapshot?
@@ -311,6 +316,42 @@ final class AppModel: ObservableObject {
         )
     }
 
+    // The sampling fields ARE the serve defaults (owner, session 10): every UI-driven rewrite
+    // of config.sampling mirrors the five field names into run.samplingDefaults (serve
+    // --sampling-default). Names the fields don't cover (frequency_penalty, repetition_penalty)
+    // stay manual; seed is not an engine sampling-default name and stays client-only.
+
+    func setSamplingDefault(_ name: String, _ value: String) {
+        let entry = "\(name)=\(value)"
+        if let i = config.run.samplingDefaults.firstIndex(where: { $0.hasPrefix(name + "=") }) {
+            config.run.samplingDefaults[i] = entry
+        } else {
+            config.run.samplingDefaults.append(entry)
+        }
+    }
+
+    // Re-mirror all five field names after a bulk rewrite (card reset, thinking-off set, model
+    // switch). User-initiated paths only — never at launch.
+    func syncSamplingDefaults() {
+        setSamplingDefault("temperature", String(config.sampling.temperature))
+        setSamplingDefault("top_p", String(config.sampling.topP))
+        setSamplingDefault("top_k", String(config.sampling.topK))
+        setSamplingDefault("presence_penalty", String(config.sampling.presencePenalty))
+        setSamplingDefault("min_p", String(config.sampling.minP))
+    }
+
+    // Dual-write binding for one sampling field: the per-model profile value AND its
+    // serve-default entry (same pattern as reasoningEffortBinding).
+    func samplingBinding(_ name: String, _ keyPath: WritableKeyPath<SamplingDefaults, Double>) -> Binding<Double> {
+        Binding(
+            get: { self.config.sampling[keyPath: keyPath] },
+            set: {
+                self.config.sampling[keyPath: keyPath] = $0
+                self.setSamplingDefault(name, String($0))
+            }
+        )
+    }
+
     let server = SplashServer()
     let engine = EngineInstaller()
     // App self-update (GitHub release → DMG → sha256 → bundle swap). Owned here so its state
@@ -500,13 +541,35 @@ final class AppModel: ObservableObject {
                 return "The model download failed partway. Check the connection and try again. Partially downloaded files resume."
             }
             if line.contains("cannot prepare") || line.contains("local model preparation failed") {
-                return "The engine refused the local model files. Check the entry's path and projector; the reason is in the log below."
+                return "The engine refused the local model files. Check the entry's path and projector; the reason is in the engine log (Engine tab)."
             }
             if line.lowercased().contains("out of memory") || line.lowercased().contains("not enough memory") {
                 return "Not enough free memory to load this model. Close other apps, or lower Max memory in Advanced."
             }
         }
-        return "splash exited before becoming ready; see the details below."
+        // No known pattern: surface the engine's own last error-ish line (a traceback's
+        // final line, an "Error:" line) — the reason is usually one line away instead of
+        // a bare "exited before becoming ready".
+        if let err = Self.lastErrorLine(from: lines) {
+            return "splash exited before becoming ready: \(err)"
+        }
+        return "splash exited before becoming ready; see the log on the Engine tab."
+    }
+
+    // The engine's own last error-ish line, newest first: a traceback's final line, an
+    // "Error:"/"FAILED" line — what the failure reason rides on when no known pattern
+    // matches. Progress noise (download percentages, tqdm bars) carries none of these
+    // markers. Pure + internal so the harness can pin it.
+    nonisolated static func lastErrorLine(from lines: [String]) -> String? {
+        for line in lines.reversed() {
+            let lower = line.lowercased()
+            guard lower.contains("error") || lower.contains("failed") || lower.contains("exception")
+                  || lower.contains("traceback") || lower.contains("fatal") else { continue }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            return trimmed.count > 180 ? String(trimmed.prefix(177)) + "…" : trimmed
+        }
+        return nil
     }
 
     nonisolated(unsafe) static var serverKillPID: Int?
@@ -637,6 +700,7 @@ final class AppModel: ObservableObject {
         } else {
             applyCardProfile()
         }
+        syncSamplingDefaults()
         refreshModelSizeCache()
     }
 
@@ -651,6 +715,7 @@ final class AppModel: ObservableObject {
     func resetModelProfile() {
         config.modelProfiles[config.run.modelID] = nil
         applyCardProfile()
+        syncSamplingDefaults()
     }
 
     // Reasoning levels this model accepts — its card's list, or every level for a hand-typed ID.
@@ -662,6 +727,7 @@ final class AppModel: ObservableObject {
     func applyCardOffSampling() {
         guard let e = catalogEntry else { return }
         config.sampling.applyCardOff(e)
+        syncSamplingDefaults()
     }
 
     // The context limit to write into client configs: the window Splash actually granted while
@@ -693,8 +759,8 @@ final class AppModel: ObservableObject {
         // with LAN serving off) they fall back to loopback rather than write a broken URL.
         let host = useLAN && config.run.lanAccess
             ? (MachineInfo.lanIPv4Address ?? "127.0.0.1") : "127.0.0.1"
-        // The served name, when set, is the name clients should use: the API answers to it and,
-        // with announce, reports it. The full Hub ID stays the profile key and the /status name.
+        // The served name, when set, is the name clients should use: the API answers to it and
+        // responses report it. The full Hub ID stays the profile key and the /status name.
         let apiName = config.run.servedModelName.isEmpty ? config.run.modelID : config.run.servedModelName
         let off: SamplingDefaults? = catalogEntry.map { e in
             var s = SamplingDefaults()
@@ -787,7 +853,15 @@ final class AppModel: ObservableObject {
 
     var canStart: Bool {
         if case .exited = phase { return true }
+        if case .failed = phase { return true }
         return phase == .stopped
+    }
+
+    // The toolbar slot tints its caption red on a failed start (session 9): == cannot name
+    // an associated-value case (.failed carries the reason), so views read this flag.
+    var isFailed: Bool {
+        if case .failed = phase { return true }
+        return false
     }
 
     var portValid: Bool {
@@ -812,10 +886,13 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    // A start that never launched: the footer carries the message until the next Start, and the
-    // log tail gets a line in SplashServer's note style, so the failure survives in both places.
+    // A start that could not complete: the phase carries the reason (footer reads "Failed:
+    // <why>", toolbar slot red — owner, session 9), lastError rides along for any .stopped
+    // reader, and the log tail gets a line in SplashServer's note style so the failure
+    // survives on disk next to the engine's own output.
     private func startBlocked(_ message: String) {
         lastError = message
+        phase = .failed(message)
         server.note("- start blocked: \(message)")
     }
 
@@ -824,12 +901,17 @@ final class AppModel: ObservableObject {
     // the pre-picker pinned behavior), .pinned never sees the override fields, and .latest
     // keeps the installed engine on a failed check — the compiled-in pin would silently
     // DOWNGRADE — while nothing-installed falls back to the compiled pin.
-    // `externalVersion` (Homebrew, if present) satisfies .pinned/.latest without a download
-    // when it is at or above the wanted build; .homebrew takes it at ANY version (that is the
-    // point: brew can lag the pin) and falls back to pinned behavior when brew is absent.
+    // Only .homebrew adopts `externalVersion` — at ANY version (that is the point: brew can lag
+    // the pin) — and falls back to pinned behavior when brew is absent. .pinned NEVER adopts: it
+    // pulls and uses the managed copy, "what's specified" (owner, session 10 — patch-vs-patch
+    // testing needs the exact bytes), so start() counts a brew-adapted `current` as not
+    // installed for pinned. .latest never adopts either (its promise is the GitHub check): an
+    // installed engine at or above the resolved newest simply stays, so an identical brew copy
+    // is not re-downloaded; a newer one installs as the managed override.
     // .custom names an explicit payload and never accepts a stand-in. When external is true,
     // start() adopts it (points `current` at the brew libexec) instead of calling ensureInstalled.
     nonisolated static func enginePlan(mode: EngineMode, customOverride: EnginePin?, installed: Bool,
+                                       installedVersion: String? = nil,
                                        checkUpdate: Bool, latest: EnginePin?,
                                        pinnedVersion: String, externalVersion: String?)
         -> (ensure: Bool, override: EnginePin?, external: Bool) {
@@ -844,17 +926,23 @@ final class AppModel: ObservableObject {
         case .latest:
             ensure = true
             if let newest = latest {
-                override = newest
+                // Nothing newer than what is installed (brew or managed) → keep it; the
+                // resolver's answer becomes the override only when it would upgrade.
+                if let have = installedVersion,
+                   EngineInstaller.versionOrder(have, newest.version) != .orderedAscending {
+                    ensure = false
+                } else {
+                    override = newest
+                }
             } else if installed {
                 ensure = false
             }
         }
+        // Only .homebrew adopts — pinned pulls the managed copy at every version relationship,
+        // latest's promise is the GitHub check (see the comment above).
         var external = false
         if mode == .homebrew {
             external = externalVersion != nil
-        } else if mode != .custom, let ext = externalVersion {
-            let wanted = override?.version ?? pinnedVersion
-            if EngineInstaller.versionOrder(ext, wanted) != .orderedAscending { external = true }
         }
         if external { ensure = false }
         return (ensure, override, external)
@@ -890,10 +978,13 @@ final class AppModel: ObservableObject {
             if probe.open {
                 let pidPart = probe.pid.map { " (pid \($0))" } ?? ""
                 self.startBlocked("Port \(self.config.run.port) is taken\(pidPart) by \(probe.detail ?? "unknown process"). Stop it or change the port.")
-                self.phase = .stopped
                 return
             }
+            // Pinned mode wants the managed pin specifically (owner, session 10: "pull and use
+            // what's specified" — patch-vs-patch testing needs the exact bytes): a brew-adapted
+            // `current` never counts as installed for it, so the plan downloads the managed copy.
             let installed = EngineInstaller.isInstalled
+                && !(self.config.engineMode == .pinned && EngineInstaller.currentIsExternal)
             // The resolver is only consulted in latest mode; the mode table itself is pure
             // (enginePlan).
             var resolved: EnginePin?
@@ -902,10 +993,17 @@ final class AppModel: ObservableObject {
             let externalVersion = EngineInstaller.externalEngineVersion()
             let (ensure, override, external) = Self.enginePlan(
                 mode: self.config.engineMode, customOverride: self.config.enginePinOverride(),
-                installed: installed, checkUpdate: self.config.checkEngineUpdate, latest: resolved,
+                installed: installed, installedVersion: EngineInstaller.currentReleaseVersion(),
+                checkUpdate: self.config.checkEngineUpdate, latest: resolved,
                 pinnedVersion: EngineInstaller.defaultPin.version, externalVersion: externalVersion)
             if !ensure, !external, case .latest = self.config.engineMode {
-                self.server.note("- engine update check: GitHub unreachable, keeping the installed engine")
+                // Both keeps land here; the note says which one actually happened — "unreachable"
+                // would be a lie when the check found nothing newer.
+                if let newest = resolved {
+                    self.server.note("- engine update check: newest release \(newest.version) is not newer than the installed engine; keeping it")
+                } else {
+                    self.server.note("- engine update check: GitHub unreachable, keeping the installed engine")
+                }
             }
             if !external, case .homebrew = self.config.engineMode {
                 self.server.note("- engine: no Homebrew install found; using the pinned engine")
@@ -913,10 +1011,9 @@ final class AppModel: ObservableObject {
             if external {
                 // Skip the download: point `current` at the Homebrew payload.
                 do {
-                    try EngineInstaller.adoptExternalEngine()
+                    try self.engine.adoptExternal()
                 } catch {
                     self.startBlocked((error as? LocalizedError)?.errorDescription ?? "\(error)")
-                    self.phase = .stopped
                     return
                 }
                 self.server.note("- engine: using the Homebrew install (\(externalVersion ?? "?")) - no download")
@@ -928,7 +1025,6 @@ final class AppModel: ObservableObject {
                 } catch {
                     self.startBlocked((error as? LocalizedError)?.errorDescription
                         ?? "Engine install failed: \(error)")
-                    self.phase = .stopped
                     return
                 }
             }
@@ -993,7 +1089,6 @@ final class AppModel: ObservableObject {
                 self.startPolling()
             } catch {
                 self.startBlocked(error.localizedDescription)
-                self.phase = .stopped
             }
         }
     }
@@ -1224,8 +1319,12 @@ final class AppModel: ObservableObject {
                 } else if self.phase == .starting {
                     let alive = self.adoptedPID.map { kill(Int32($0), 0) == 0 } ?? self.server.isRunning
                     if !alive {
-                        self.phase = .stopped
-                        self.lastError = self.failureHint()
+                        // The engine died before becoming ready: a failure carrying the
+                        // reason, not a plain stop — the footer reads "Failed: <why>" and
+                        // the toolbar slot goes red (owner, session 9).
+                        let why = self.failureHint()
+                        self.lastError = why
+                        self.phase = .failed(why)
                         return
                     }
                 } else if self.phase == .ready {
