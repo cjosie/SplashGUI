@@ -90,6 +90,10 @@ final class AppModel: ObservableObject {
     @Published var lastContextUsedTokens: Int?
     @Published var lastContextUsedFraction: Double?
     @Published var hfCacheBytes: Int?
+    // Disk-cache usage cached on the same ~15 s cadence as hfCacheBytes: StatusTab's disk bar
+    // used to re-walk the prefix-cache directory on the main actor at 1 Hz from its body.
+    // W3 reads model.ssdCacheUsage.
+    @Published var ssdCacheUsage: SSDCache.Usage?
     @Published var engineStep: EngineInstaller.Step = .idle
     @Published var engineProgress: Double = 0
     @Published var appUpdateStep: AppUpdater.Step = .idle
@@ -270,15 +274,23 @@ final class AppModel: ObservableObject {
         return modelFootprintCache
     }
 
+    // Per-phase activity from the LIVE scheduler counters, not the single-valued stage: with
+    // continuous batching a prefill batch and decode steps coexist, and gating on one stage
+    // flag made every consumer show one phase at a time (owner, session 13).
+    var prefillActive: Bool { (status?.prefilling ?? 0) > 0 }
+    var decodeActive: Bool { (status?.decoding ?? 0) > 0 }
+
     var prefillGaugeValue: Double? {
         guard let last = history.last else { return nil }
-        if last.stage == nil { return 0 }
+        // The engine's tps gauges are stale-held (they keep the last rate after the phase
+        // ends), so each card reads only while its own phase is active.
+        guard prefillActive else { return 0 }
         return last.prefillTps ?? 0
     }
 
     var decodeGaugeValue: Double? {
         guard let last = history.last else { return nil }
-        if last.stage == nil { return 0 }
+        guard decodeActive else { return 0 }
         return last.decodeTps ?? 0
     }
 
@@ -950,6 +962,10 @@ final class AppModel: ObservableObject {
 
     func start() {
         lastError = nil
+        // Clear a stale failure reason immediately: an engine re-install can run for minutes,
+        // and the footer would otherwise sit on a red "Failed: <old reason>" until the new
+        // engine reaches .starting (or .ready).
+        if case .failed = phase { phase = .stopped }
         guard canStart else { return }
         weightsRefreshedThisRun = false
         // A new engine run is a new session for the tok/s peaks (known-issues.md).
@@ -972,7 +988,9 @@ final class AppModel: ObservableObject {
         }
         startGeneration += 1
         let gen = startGeneration
-        startTask = Task {
+        // Explicit self: the generation guard below wants a strong capture, and the weak one on
+        // px.onNote further down reads as a mismatch against an implicit one without this.
+        startTask = Task { [self] in
             let probe = await client.probePort()
             guard startStillValid(gen) else { return }
             if probe.open {
@@ -1072,7 +1090,12 @@ final class AppModel: ObservableObject {
                         lanBind: self.config.run.lanAccess,
                         policy: .init(logLocal: true, logLAN: self.config.loggingLanClients),
                         log: self.sessionLog)
-                    px.onNote = { msg in Task { @MainActor in self.server.note(msg) } }
+                    px.onNote = { [weak self] msg in
+                        // Resolve the server here so no inner closure captures self at all —
+                        // a nested weak capture read as an implicit strong one to the compiler.
+                        let server = self?.server
+                        Task { @MainActor in server?.note(msg) }
+                    }
                     px.start()
                     self.proxy = px
                     self.frontedEnginePort = internalPort
@@ -1088,6 +1111,10 @@ final class AppModel: ObservableObject {
                 }
                 self.startPolling()
             } catch {
+                // A SessionProxy failure lands here AFTER server.launch succeeded: without
+                // this the engine keeps running with no kill PID / watchdog armed and is
+                // orphaned on quit, holding the internal port and its GPU memory.
+                if self.server.isRunning { self.server.stop() }
                 self.startBlocked(error.localizedDescription)
             }
         }
@@ -1195,13 +1222,16 @@ final class AppModel: ObservableObject {
                     // changes when a model is pulled.
                     if self.hfCacheCountdown <= 0 {
                         self.hfCacheCountdown = 15
-                        // Awaiting a detached value keeps the walk off the main actor without
-                        // handing `self` to a @Sendable closure; the write stays on the main actor.
-                        let bytes = await Task.detached(priority: .utility) {
-                            MachineInfo.hfCacheBytes()
+                        // Awaiting a detached value keeps the walks off the main actor without
+                        // handing `self` to a @Sendable closure; the writes stay on the main actor.
+                        // The SSD-cache walk rides the same cadence: StatusTab's disk bar reads
+                        // model.ssdCacheUsage instead of re-walking the directory at 1 Hz.
+                        let (bytes, cacheUsage) = await Task.detached(priority: .utility) {
+                            (MachineInfo.hfCacheBytes(), SSDCache.usage())
                         }.value
                         guard stillValid() else { return }
                         self.hfCacheBytes = bytes
+                        self.ssdCacheUsage = cacheUsage
                     }
                     self.hfCacheCountdown -= 1
                     let snap = await self.client.fetchStatus()
@@ -1260,8 +1290,8 @@ final class AppModel: ObservableObject {
                     let hw = self.hardware.latest
                     // Fold into the session peaks here, where the samples land — the ring
                     // eviction must never take a peak with it.
-                    if let v = prefillTps { self.prefillTpsSessionMax = max(v, self.prefillTpsSessionMax ?? v) }
-                    if let v = decodeTps { self.decodeTpsSessionMax = max(v, self.decodeTpsSessionMax ?? v) }
+                    if let v = prefillTps, prefillActive { self.prefillTpsSessionMax = max(v, self.prefillTpsSessionMax ?? v) }
+                    if let v = decodeTps, decodeActive { self.decodeTpsSessionMax = max(v, self.decodeTpsSessionMax ?? v) }
 
                     let sample = StatusSample(
                         time: Date(),

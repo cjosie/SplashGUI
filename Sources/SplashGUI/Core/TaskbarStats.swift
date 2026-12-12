@@ -181,16 +181,18 @@ enum TaskbarStat: String, CaseIterable {
     // something at this moment. The dropdown always carries every stat's full value regardless.
     // Pure inputs (the controller feeds them from AppModel/HardwareSampler state) so the harness
     // drives the same rule the widget runs.
-    // NOTE: prefill/decode gate on the REQUEST STAGE, not on gauge presence — the gauges report
+    // NOTE: prefill/decode gate on their OWN live scheduler counters, not on one request-stage
+    // flag — continuous batching prefills a new prompt while existing sessions decode, and a
+    // single stage value collapsed the other phase's cell (owner, session 13). The gauges report
     // 0 (not nil) whenever a status sample exists, so "has a gauge" is true while idle and would
-    // never collapse. A tok/s readout means something only during its stage.
+    // never collapse; the per-phase counters are what make the readout mean something.
     static func hasData(_ stat: TaskbarStat, serverReady: Bool, statusPresent: Bool,
-                        currentStageIsPrefill: Bool, currentStageIsDecode: Bool,
+                        prefillActive: Bool, decodeActive: Bool,
                         ttft: Double?, hardwareSampled: Bool) -> Bool {
         if stat.isHardware { return hardwareSampled }
         switch stat {
-        case .prefill: return serverReady && currentStageIsPrefill
-        case .decode: return serverReady && currentStageIsDecode
+        case .prefill: return serverReady && prefillActive
+        case .decode: return serverReady && decodeActive
         case .context, .cacheHit, .scheduler: return statusPresent
         case .ttft: return ttft != nil
         default: return false   // .status is the light, never a bar cell

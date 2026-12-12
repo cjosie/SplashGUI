@@ -12,6 +12,9 @@ struct ServeTab: View {
     // The generated config text is rebuilt only when one of its inputs changes (configKeyNow),
     // not on every render — the 1 s status poll repaints this tab while the server runs.
     @State private var configText = ""
+    // Save… failures were swallowed by `try?`: the panel closed and the user believed the
+    // config was written. Surfaced here like the session-9 failure lines elsewhere.
+    @State private var saveError: String?
 
     var body: some View {
         SettingsPage {
@@ -125,7 +128,10 @@ struct ServeTab: View {
     }
 
     private func openWebChat() {
-        if let url = URL(string: "http://127.0.0.1:" + String(model.config.run.port)) {
+        // The port field stays editable while running (a pending change); open the launched
+        // run's actual port, like the phase footer does — not the edited field.
+        let port = model.launchedRunConfig?.port ?? model.config.run.port
+        if let url = URL(string: "http://127.0.0.1:" + String(port)) {
             NSWorkspace.shared.open(url)
         }
     }
@@ -211,6 +217,11 @@ struct ServeTab: View {
                 Button("Save…") { saveConfig() }
                 Spacer()
             }
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
             if model.serveClient == .opencode {
                 Text("Paste the providers block into ~/.config/opencode/opencode.jsonc. It adds SplashGUI to /models and its efforts to /variants; it does not set your default model, small model, or agents.")
                     .font(.caption)
@@ -286,7 +297,12 @@ struct ServeTab: View {
         panel.allowedContentTypes = [.json]
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            try? configText.write(to: url, atomically: true, encoding: .utf8)
+            do {
+                try configText.write(to: url, atomically: true, encoding: .utf8)
+                saveError = nil
+            } catch {
+                saveError = "Could not save the config: \(error.localizedDescription)"
+            }
         }
     }
 }

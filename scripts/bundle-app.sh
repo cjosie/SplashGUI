@@ -18,6 +18,12 @@ mkdir -p "$APP/Contents/Resources"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 
 if [[ " $* " == *" --release "* ]]; then
+  # A release must be reproducible from a clean tree: refuse to sign/notarize a build whose
+  # tracked files are dirty (untracked files are fine).
+  if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+    echo "bundle-app.sh --release: tracked files are dirty; commit or stash before releasing" >&2
+    exit 1
+  fi
   : "${SIGN_IDENTITY:?set SIGN_IDENTITY to your Developer ID Application identity}"
   : "${NOTARY_PROFILE:?set NOTARY_PROFILE to your notarytool keychain profile}"
   VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)
@@ -39,7 +45,7 @@ if [[ " $* " == *" --release "* ]]; then
   spctl --assess -vv "$APP"
   echo "built $DMG"
 else
-  codesign --force --sign - "$APP" 2>/dev/null
+  codesign --force --sign - "$APP"
 fi
 
 if [[ " $* " == *" --open "* ]]; then

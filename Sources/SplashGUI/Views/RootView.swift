@@ -265,14 +265,21 @@ private struct FullScreenTracker: NSViewRepresentable {
 
     private final class TrackingView: NSView {
         var onFullScreenChange: ((Bool) -> Void)?
+        // Observer tokens for the current window: removed whenever the view leaves its
+        // window (or moves to a new one), so repeated window churn doesn't leak blocks —
+        // each viewDidMoveToWindow used to add two more observers that were never removed.
+        private var tokens: [NSObjectProtocol] = []
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window else { return }
             let nc = NotificationCenter.default
+            tokens.forEach(nc.removeObserver)
+            tokens.removeAll()
+            guard let window else { return }
             for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
-                nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                let token = nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                     self?.onFullScreenChange?(window.styleMask.contains(.fullScreen))
                 }
+                tokens.append(token)
             }
             onFullScreenChange?(window.styleMask.contains(.fullScreen))
         }

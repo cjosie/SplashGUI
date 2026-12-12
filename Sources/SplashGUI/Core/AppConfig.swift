@@ -556,12 +556,17 @@ struct SavedModel: Codable, Identifiable, Equatable {
         c.isASCII && (c.isLetter || c.isNumber || c == "." || c == "_" || c == "-")
     }
 
+    // Drops a trailing ".gguf" extension (case-insensitive) from a file name; shared by
+    // localID and the config importer's labels so both agree on what a model is called.
+    static func stripGGUF(_ name: String) -> String {
+        name.lowercased().hasSuffix(".gguf") ? String(name.dropLast(".gguf".count)) : name
+    }
+
     // The auto API ID for a local file or directory: local/<name>[:variant], sanitized to the
     // repo-ID shape. The variant is the part after the last "-" when it reads like a quant name
     // (no lowercase, with a digit or underscore), e.g. UD-IQ3_XXS's IQ3_XXS.
     static func localID(forPath path: String) -> String {
-        var name = (path as NSString).lastPathComponent
-        if name.lowercased().hasSuffix(".gguf") { name = String(name.dropLast(".gguf".count)) }
+        var name = stripGGUF((path as NSString).lastPathComponent)
         var variant = ""
         if let dash = name.lastIndex(of: "-") {
             let tail = String(name[name.index(after: dash)...])

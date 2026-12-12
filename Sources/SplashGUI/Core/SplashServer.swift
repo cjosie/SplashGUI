@@ -38,6 +38,11 @@ final class SplashServer {
     // Not private: the harness pins note() persistence without a launch (same tier as
     // ingestCarryCap). SplashServer opens/closes it on main; emit() writes from the pipe queues.
     var logFile: FileHandle?
+    // Serializes every logFile write: note() lands on main (and on ingest's drop path, which
+    // runs on a pipe queue) while emit() writes from two separate readability queues — three
+    // unlocked writers to one FileHandle interleave lines under load. The in-memory ring has its
+    // own lock (LogRing), so only the FileHandle needs this one.
+    private let logWriteLock = NSLock()
     // The --shutdown-timeout the launched server was given: the SIGKILL fallback in stop()
     // must clear the engine's own drain of that length, and launch() is the only config
     // the server sees.
@@ -130,7 +135,9 @@ final class SplashServer {
     // engine's own output.
     func note(_ line: String) {
         log.append(line)
+        logWriteLock.lock()
         logFile?.write(Data((line + "\n").utf8))
+        logWriteLock.unlock()
     }
 
     var isRunning: Bool { process?.isRunning ?? false }
@@ -337,7 +344,9 @@ final class SplashServer {
         guard let text = String(data: buf, encoding: .utf8) else { return }
         for line in text.split(omittingEmptySubsequences: true, whereSeparator: { $0 == "\n" || $0 == "\r" }) {
             log.append(String(line))
+            logWriteLock.lock()
             logFile?.write(Data((String(line) + "\n").utf8))
+            logWriteLock.unlock()
         }
     }
 

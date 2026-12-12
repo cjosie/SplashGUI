@@ -5,10 +5,10 @@ struct StageChipsRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            chip("prefill", active: model.currentStage == .prefill)
-            chip("generation", active: model.currentStage == .decode)
+            chip("prefill", active: model.prefillActive)
+            chip("generation", active: model.decodeActive)
         }
-        .help("Live request stage from the 1s status poll. Green = active right now: prefill while a prompt is read, generation while tokens come out.")
+        .help("Live request stage from the 1s status poll. Green = active right now: prefill while a prompt is read, generation while tokens come out. Both can be green at once — continuous batching prefills a new prompt while existing sessions decode.")
     }
 
     private func chip(_ label: String, active: Bool) -> some View {
@@ -153,7 +153,7 @@ struct ServerToolbarControls: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(String(used))/\(String(max / 1024))K")
+                    Text("\(Self.tokenK(used))/\(String(max / 1024))K")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -162,7 +162,7 @@ struct ServerToolbarControls: View {
                     .progressViewStyle(.linear)
                     .tint(fraction > 0.9 ? .orange : .accentColor)
             }
-            .help("Tokens held by active requests' KV out of the granted window (server pool gauge, updated on the 1s status poll). While the server starts, this shows the download and load progress instead.")
+            .help("Resident KV across ALL active requests — server-wide, so under concurrency the sum can exceed one request's granted window and the bar pins at full. Updated on the 1s status poll. While the server starts, this shows the download and load progress instead.")
         } else {
             VStack(alignment: .leading, spacing: 3) {
                 Text(slotStatusLabel)
@@ -176,6 +176,13 @@ struct ServerToolbarControls: View {
             }
             .help("The context gauge appears once the server is up; until then this is the server state.")
         }
+    }
+
+    // Both sides of the context caption in K so "300.4K/256K" reads as one scale (owner,
+    // session 13: raw tokens over a K-scaled max read as a limit violation).
+    private static func tokenK(_ tokens: Int) -> String {
+        let k = Double(tokens) / 1024
+        return k >= 100 ? String(format: "%.0fK", k) : String(format: "%.1fK", k)
     }
 
     // The context slot's caption while there is no context to gauge. .starting and the engine
@@ -292,41 +299,6 @@ struct SegmentBar: View {
     }
 }
 
-// Wraps chips onto as many lines as the width needs without breaking a chip's own text
-// (owner: the budget legend was wrapping mid-label in the narrow column).
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 14
-    var lineSpacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        // An unbounded proposal (some sizing passes propose infinity) must NOT mean "one line":
-        // placement then wraps at the finite column width and overflows the reported height,
-        // which SwiftUI clips. Assume a narrow column instead — over-reporting height is safe,
-        // under-reporting clips.
-        let proposed = proposal.width
-        let maxWidth = (proposed != nil && proposed!.isFinite) ? proposed! : 400
-        var x: CGFloat = 0; var y: CGFloat = 0; var rowH: CGFloat = 0
-        for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
-            if x > 0, x + s.width > maxWidth { x = 0; y += rowH + lineSpacing; rowH = 0 }
-            x += s.width + spacing
-            rowH = max(rowH, s.height)
-        }
-        return CGSize(width: maxWidth == .infinity ? x : min(x, maxWidth), height: y + rowH)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x: CGFloat = 0; var y: CGFloat = 0; var rowH: CGFloat = 0
-        for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
-            if x > 0, x + s.width > bounds.width { x = 0; y += rowH + lineSpacing; rowH = 0 }
-            v.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(s))
-            x += s.width + spacing
-            rowH = max(rowH, s.height)
-        }
-    }
-}
-
 // Slider + numeric field for a Double. The text field is draft-based (commit on Enter/focus
 // loss), deliberately not TextField(value:format:): while the server runs the tab repaints
 // on the 1s status poll, and a formatted field re-parses mid-keystroke — typing "0.35"
@@ -347,6 +319,7 @@ struct SliderNumberField: View {
             Text(label)
                 .lineLimit(1)
             Slider(value: clampedBinding, in: range)
+                .accessibilityLabel(label)
             TextField("", text: $draft)
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
@@ -482,7 +455,7 @@ struct TimeSeriesChart<S>: View {
     var helpText: String = ""
 
     // Always reserved, even without a stage strip: both Status charts must share the exact
-    // plot height (170 − 20) or their baselines sit a few pixels apart when stacked.
+    // plot height (130 − 20 = 110) or their baselines sit a few pixels apart when stacked.
     private let bracketHeight: CGFloat = 20
 
     var body: some View {

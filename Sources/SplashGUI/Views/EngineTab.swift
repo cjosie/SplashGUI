@@ -88,7 +88,7 @@ struct EngineTab: View {
             .help("Where the persistent cache keeps its files (serve --cache-dir). Blank uses the engine default at ~/Library/Caches/Splash/prefix-cache. Needs Keep SSD cache across restarts on. Restart to apply.")
             HStack(spacing: 12) {
                 Button("Clear SSD cache…") { confirmClearCache() }
-                    .disabled(model.phase == .ready || model.phase == .starting)
+                    .disabled(model.phase == .ready || model.phase == .starting || model.phase == .stopping)
                     .help("Deletes the persistent SSD cache: cached KV pages and GDN states, rebuilt on the next run. Stop the server first: the engine holds the cache open.")
                 if let clearStatus {
                     Text(clearStatus)

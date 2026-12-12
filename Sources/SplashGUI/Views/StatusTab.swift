@@ -88,7 +88,9 @@ struct StatusTab: View {
     // and states accounts — same data, parked on disk instead of in RAM. Labels stay short because
     // five legend items in half a row has no room for "cache KV".
     private func diskBar(_ snap: StatusSnapshot) -> some View {
-        let cache = SSDCache.usage()
+        // The cached usage the status poll keeps on AppModel: SSDCache.usage() walks the
+        // whole cache directory with FileManager, far too heavy for the 1 Hz body repaint.
+        let cache = model.ssdCacheUsage ?? SSDCache.Usage(kv: 0, states: 0, total: 0)
         let free = MachineInfo.freeDisk
         let total = MachineInfo.totalDisk ?? 0
         let models = model.hfCacheBytes
@@ -151,25 +153,28 @@ struct StatusTab: View {
                     }
                     .frame(height: 16)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
-                    // Flow layout (owner): chips wrap BETWEEN items onto as many lines as the
-                    // column needs instead of wrapping mid-label.
-                    FlowLayout(spacing: 14) {
+                    // One line (owner, session 13): a single HStack that scales the chips down
+                    // instead of flowing to extra lines — engine 1.8.0's state_staging chip
+                    // pushed the flow layout past the column and it printed in three lines.
+                    HStack(spacing: 10) {
                         ForEach(Array(accounts.enumerated()), id: \.offset) { _, a in
                             HStack(spacing: 4) {
                                 Circle().fill(accountColor(a.name)).frame(width: 7, height: 7)
                                 Text("\(accountLabel(a.name)) \(MachineInfo.gb(a.currentBytes))")
                                     .monospacedDigit()
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
                             }
-                            .fixedSize()
                         }
                         HStack(spacing: 4) {
                             Circle().fill(Color.secondary.opacity(0.25)).frame(width: 7, height: 7)
                             Text("headroom \(MachineInfo.gb(headroom))")
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
-                        .fixedSize()
                         // No limit chip (owner): the top line's "X of Y used" already states it.
                     }
                     .font(.caption)
@@ -206,8 +211,8 @@ struct StatusTab: View {
         }
     }
 
-    // Short on purpose (owner): the budget legend flows to two lines in the narrow column, and
-    // the help text spells out what each account holds.
+    // Short on purpose (owner): the legend scales to ONE line in the narrow column, and the
+    // help text spells out what each account holds.
     private func accountLabel(_ name: String) -> String {
         switch name {
         case "fixed": return "fixed"

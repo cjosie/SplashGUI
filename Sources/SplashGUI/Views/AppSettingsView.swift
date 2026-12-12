@@ -109,9 +109,13 @@ struct AppSettingsView: View {
     }
 
     private func restartApp() {
+        // Terminate FIRST: willTerminate's config flush must land before the new instance
+        // loads config.json — opening first let the new process read the pre-flush file.
+        // terminate(nil) only starts termination; the queued launch still runs as this
+        // process exits.
+        NSApp.terminate(nil)
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL,
                                            configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
-        NSApp.terminate(nil)
     }
 
     @ViewBuilder

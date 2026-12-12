@@ -152,15 +152,23 @@ func runTests() {
           "\(m.prefillMaxSession ?? -1)")
     check("untuned model: maxContext back to auto", m.config.run.maxContext == "auto", m.config.run.maxContext)
     check("untuned model: languageOnly off", m.config.run.languageOnly == false)
-    let bonsaiCard = CatalogModel.catalog.first { $0.id == B }!
-    check("switch mirrors the new model's fields into the serve defaults, manual entries ride",
-          m.config.run.samplingDefaults == ["frequency_penalty=0.3",
-                                            "temperature=\(bonsaiCard.cardTemperature)",
-                                            "top_p=\(bonsaiCard.cardTopP)",
-                                            "top_k=\(bonsaiCard.cardTopK)",
-                                            "presence_penalty=\(bonsaiCard.cardPresencePenalty)",
-                                            "min_p=\(bonsaiCard.cardMinP)"],
-          "\(m.config.run.samplingDefaults)")
+    // W4: ONE guarded binding for the Bonsai 2 row, shared by every Bonsai pin in this run —
+    // a curated row that disappears must SKIP its pins, never crash the harness (the old code
+    // force-unwrapped the same row under several names below).
+    let bonsaiRow = CatalogModel.catalog.first { $0.id == B }
+    if let bonsaiCard = bonsaiRow {
+        check("switch mirrors the new model's fields into the serve defaults, manual entries ride",
+              m.config.run.samplingDefaults == ["frequency_penalty=0.3",
+                                                "temperature=\(bonsaiCard.cardTemperature)",
+                                                "top_p=\(bonsaiCard.cardTopP)",
+                                                "top_k=\(bonsaiCard.cardTopK)",
+                                                "presence_penalty=\(bonsaiCard.cardPresencePenalty)",
+                                                "min_p=\(bonsaiCard.cardMinP)"],
+              "\(m.config.run.samplingDefaults)")
+    } else {
+        skip("switch mirrors the new model's fields into the serve defaults, manual entries ride",
+             "Bonsai 2 row removed from catalog")
+    }
 
     // C: switching back restores the saved profile.
     m.selectModelID(A)
@@ -185,22 +193,35 @@ func runTests() {
     m.selectModelID(C)
     check("Qwen Q4_K_M card temp 1.0", m.config.sampling.temperature == 1.0, "\(m.config.sampling.temperature)")
     check("Qwen Q4_K_M card topP 0.95", m.config.sampling.topP == 0.95)
-    let bonsai = CatalogModel.catalog.first { $0.id == B }!
-    check("Bonsai hides the unsupported 'low' effort",
-          bonsai.supportedEfforts?.contains("low") == false
-            && bonsai.supportedEfforts?.contains("xhigh") == true,
-          "\(bonsai.supportedEfforts ?? [])")
+    if let bonsai = bonsaiRow {
+        check("Bonsai hides the unsupported 'low' effort",
+              bonsai.supportedEfforts?.contains("low") == false
+                && bonsai.supportedEfforts?.contains("xhigh") == true,
+              "\(bonsai.supportedEfforts ?? [])")
+    } else {
+        skip("Bonsai hides the unsupported 'low' effort", "Bonsai 2 row removed from catalog")
+    }
     // Bonsai 2.5's card carries the same effort quirk AND a different thinking-mode min_p
     // (0.0 vs Bonsai 2's 0.05 — both read off the live HF cards 2026-12-09; sweep R1-F9).
-    // Pin both so neither row drifts by analogy with the other.
-    let bonsai25 = CatalogModel.catalog.first { $0.id == "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0" }!
-    check("Bonsai 2.5 hides the unsupported 'low' effort too",
-          bonsai25.supportedEfforts?.contains("low") == false
-            && bonsai25.supportedEfforts?.contains("xhigh") == true,
-          "\(bonsai25.supportedEfforts ?? [])")
-    check("Bonsai 2.5 keeps its card's min_p 0.0 (not Bonsai 2's 0.05)", bonsai25.cardMinP == 0.0)
+    // Pin both so neither row drifts by analogy with the other. A separate catalog row, so
+    // its own guarded binding — a removed row skips these pins instead of crashing (W4).
+    if let bonsai25 = CatalogModel.catalog.first(where: { $0.id == "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0" }) {
+        check("Bonsai 2.5 hides the unsupported 'low' effort too",
+              bonsai25.supportedEfforts?.contains("low") == false
+                && bonsai25.supportedEfforts?.contains("xhigh") == true,
+              "\(bonsai25.supportedEfforts ?? [])")
+        check("Bonsai 2.5 keeps its card's min_p 0.0 (not Bonsai 2's 0.05)", bonsai25.cardMinP == 0.0)
+    } else {
+        skip("Bonsai 2.5 hides the unsupported 'low' effort too", "Bonsai 2.5 row removed from catalog")
+        skip("Bonsai 2.5 keeps its card's min_p 0.0 (not Bonsai 2's 0.05)",
+             "Bonsai 2.5 row removed from catalog")
+    }
     m.config.run.modelID = B
-    check("model exposes the filtered effort list", m.supportedEfforts == bonsai.supportedEfforts)
+    if let bonsai = bonsaiRow {
+        check("model exposes the filtered effort list", m.supportedEfforts == bonsai.supportedEfforts)
+    } else {
+        skip("model exposes the filtered effort list", "Bonsai 2 row removed from catalog")
+    }
     m.config.run.modelID = "someone/Custom-Model:x"
     check("hand-typed ID offers every effort", m.supportedEfforts == CatalogModel.allEfforts)
 
@@ -430,6 +451,9 @@ func runTests() {
         check("an installed Bonsai offers reasoning switching per its recorded family",
               CatalogModel.capabilityFlags(forModelID: bonsaiID) == (true, false),
               "\(CatalogModel.capabilityFlags(forModelID: bonsaiID))")
+    } else {
+        skip("an installed Bonsai offers reasoning switching per its recorded family",
+             "Bonsai not installed")
     }
     check("a typed ID not on disk offers both flags",
           CatalogModel.capabilityFlags(forModelID: "someone/New-Model:x") == (true, true))
@@ -885,10 +909,13 @@ func runTests() {
     } else {
         check("legacy sampling without presencePenalty/minP decodes defaulted", false, "threw")
     }
-    let bonsaiRow = CatalogModel.catalog.first { $0.id == B }!
-    check("Bonsai card: min_p 0.05, presence 0 in thinking mode",
-          bonsaiRow.cardProfile().sampling.minP == 0.05
-            && bonsaiRow.cardProfile().sampling.presencePenalty == 0)
+    if let bonsai = bonsaiRow {
+        check("Bonsai card: min_p 0.05, presence 0 in thinking mode",
+              bonsai.cardProfile().sampling.minP == 0.05
+                && bonsai.cardProfile().sampling.presencePenalty == 0)
+    } else {
+        skip("Bonsai card: min_p 0.05, presence 0 in thinking mode", "Bonsai 2 row removed from catalog")
+    }
     m.config.run.modelID = A
     m.applyCardOffSampling()
     check("card-off applies presence 1.5 and min_p 0",
@@ -1894,6 +1921,17 @@ func checkStockImport() {
           kr.config.modelProfiles[A]?.pleMemory == "2G" && kr.config.run.auto == true,
           "\(kr.config.modelProfiles[A]?.pleMemory ?? "nil") auto=\(kr.config.run.auto)")
 
+    // The schema-13 twin of the pin above: a stock import whose ONLY per-model delta is
+    // --ple-file-cache must still snapshot the profile (W1 adds the missing profileTouched
+    // clause in ConfigImporter.swift), and Auto stays on.
+    var fileCacheOnly = StockSplashConfig()
+    fileCacheOnly.model = A
+    fileCacheOnly.launchOptions = ["--ple-file-cache": "true"]
+    let fcr = StockImport.apply(fileCacheOnly, to: base)
+    check("a lone --ple-file-cache snapshots the profile and leaves Auto on",
+          fcr.config.modelProfiles[A]?.pleFileCache == true && fcr.config.run.auto == true,
+          "profile pleFileCache=\(String(describing: fcr.config.modelProfiles[A]?.pleFileCache)) auto=\(fcr.config.run.auto)")
+
     // read() finds nothing in a defaults suite that never held the app's keys.
     let fresh = UserDefaults(suiteName: "SplashGUI-stockimport-test-\(UUID().uuidString)")!
     check("read reports no stock config for a fresh domain", StockSplashConfig.read(from: fresh) == nil)
@@ -2432,8 +2470,8 @@ func checkLoggingE2E() {
         check("a LAN-facing bind serves remote-IP clients without recording them (LAN off)",
               lanCode && stillOne)
     } else {
-        check("a LAN-facing bind serves remote-IP clients without recording them (LAN off)",
-              true, "no LAN IPv4 leased, skipped")
+        skip("a LAN-facing bind serves remote-IP clients without recording them (LAN off)",
+             "no LAN IPv4 leased")
     }
 
     proxy.stop()
@@ -2524,8 +2562,10 @@ func checkProxyCaps() {
         .appendingPathComponent("splash-caps-\(UUID().uuidString)", isDirectory: true)
     for badPort in [-1, 70000] {
         do {
-            _ = try SessionProxy(publicPort: badPort, internalPort: 8096, lanBind: false,
-                                 policy: .init(), log: SessionLog(dir: scratch))
+            // A random ephemeral port, never the live dev endpoint's 8096: init throws before
+            // any traffic, but a fixture must not name a port something might be listening on.
+            _ = try SessionProxy(publicPort: badPort, internalPort: Int.random(in: 20000...40000),
+                                 lanBind: false, policy: .init(), log: SessionLog(dir: scratch))
             check("SessionProxy port \(badPort) throws instead of trapping", false, "init did not throw")
         } catch {
             check("SessionProxy port \(badPort) throws instead of trapping", true)
@@ -2613,11 +2653,11 @@ func checkProxyCaps() {
     let fd2 = lgConnect(pub2)
     if fd2 >= 0 {
         lgSend(fd2, "GET /v1/models HTTP/1.1\r\nhost: x\r\n\r\n")
-        _ = lgReadSome(fd)
+        _ = lgReadSome(fd2)
         let firstRecorded = lgWaitUntil(4) { SessionLog.tail(dir: tmp2, limit: 10).count >= 1 }
         proxy2.updatePolicy(.init(logLocal: false, logLAN: false))
-        lgSend(fd, "GET /v1/models HTTP/1.1\r\nhost: x\r\n\r\n")
-        _ = lgReadSome(fd)
+        lgSend(fd2, "GET /v1/models HTTP/1.1\r\nhost: x\r\n\r\n")
+        _ = lgReadSome(fd2)
         usleep(400_000)
         let tail = SessionLog.tail(dir: tmp2, limit: 10)
         check("proxy policy liveness: first request recorded (logLocal on)", firstRecorded)
@@ -2797,7 +2837,7 @@ func checkAppUpdater() {
 func checkX1Wave2() {
     // M10 THE key case: the dict is built MINUS the schemaVersion key (the :622 fixture
     // style), so the decoder's absent-key path is what is under test.
-    var runDict: [String: Any] = [
+    let runDict: [String: Any] = [
         "modelID": "someone/Model:x",
         "maxContext": "64K",
         "maxMemory": "24G",
@@ -2994,7 +3034,7 @@ func checkX1Wave2() {
              isPre: Bool = false, isDec: Bool = false,
              ttft: Double? = nil, hw: Bool = false) -> Bool {
         TaskbarStat.hasData(s, serverReady: serverReady, statusPresent: status,
-                            currentStageIsPrefill: isPre, currentStageIsDecode: isDec,
+                            prefillActive: isPre, decodeActive: isDec,
                             ttft: ttft, hardwareSampled: hw)
     }
     check("taskbar collapse: engine stats hidden until the server has data",
@@ -3007,8 +3047,13 @@ func checkX1Wave2() {
           has(.prefill, serverReady: true, isPre: true)
             && has(.decode, serverReady: true, isDec: true)
             && !has(.decode, serverReady: true)   // ready but not decoding — the gauge reads 0
-            && !has(.prefill, serverReady: true)  // ready but idle (the stage gate, not gauge nil)
+            && !has(.prefill, serverReady: true)  // ready but idle (the phase gate, not gauge nil)
             && has(.context, serverReady: true, status: true)
             && has(.ttft, ttft: 842)
             && !has(.status))
+    // Continuous batching: a prefill batch and decode steps coexist, so BOTH cells must stay
+    // (the single-stage flag collapsed the other phase's cell — owner, session 13).
+    check("taskbar collapse: prefill and decode cells coexist under continuous batching",
+          has(.prefill, serverReady: true, isPre: true, isDec: true)
+            && has(.decode, serverReady: true, isPre: true, isDec: true))
 }

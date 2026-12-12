@@ -297,7 +297,6 @@ final class TaskbarController: NSObject {
         var set = model.config.taskbarStats
         if ids.allSatisfy({ set.contains($0) }) { ids.forEach { set.remove($0) } } else { ids.forEach { set.insert($0) } }
         model.config.taskbarStats = set
-        tick()
     }
 
     private func toggleEngine() {
@@ -422,8 +421,8 @@ final class TaskbarController: NSObject {
             stat,
             serverReady: model.phase == .ready,
             statusPresent: model.status != nil,
-            currentStageIsPrefill: model.currentStage == .prefill,
-            currentStageIsDecode: model.currentStage == .decode,
+            prefillActive: model.prefillActive,
+            decodeActive: model.decodeActive,
             ttft: model.lastRequestTTFT,
             hardwareSampled: model.hardware.latest != nil)
     }
@@ -440,7 +439,11 @@ final class TaskbarController: NSObject {
         // EVERY cell keeps its columns; the dropdown carries full precision for anything not in
         // the bar.
         if stat == .prefill || stat == .decode, let tps = Int(value), tps >= 1000 {
-            value = String(format: "%.1fk", Double(tps) / 1000)
+            // Whole k, not %.1fk: "1.2k" is 4 chars + "tk/s" = 8 > cellWidth 7, shifting
+            // every cell right of a busy group exactly when throughput spikes. "1k"–"99k"
+            // fit the 3-char field; past that the sentinel caps it.
+            let k = tps / 1000
+            value = k >= 100 ? "999+" : String(format: "%.0fk", Double(k))
         }
         if stat == .ttft, let ms = Int(value), ms >= 1000 { value = "999" }
         // Uniform cell: prefix + right-aligned field + unit, right-padded to cellWidth. Every
@@ -520,10 +523,10 @@ final class TaskbarController: NSObject {
             lines.append("TTFT · _ ms")
         }
         lines.append("Prefill · " + tpsLine(
-            current: model.currentStage == .prefill ? Int(model.prefillGaugeValue ?? 0) : nil,
+            current: model.prefillActive ? Int(model.prefillGaugeValue ?? 0) : nil,
             peak5m: model.prefillMax5m, session: model.prefillTpsSessionMax))
         lines.append("Decode · " + tpsLine(
-            current: model.currentStage == .decode ? Int(model.decodeGaugeValue ?? 0) : nil,
+            current: model.decodeActive ? Int(model.decodeGaugeValue ?? 0) : nil,
             peak5m: model.decodeMax5m, session: model.decodeTpsSessionMax))
         if let d = model.draftAcceptance {
             lines.append(String(format: "Draft · %.0f%%", d * 100))
@@ -604,11 +607,18 @@ final class TaskbarController: NSObject {
         case .status:
             return ""
         case .prefill:
-            return "\(model.currentStage == .prefill ? Int(model.prefillGaugeValue ?? 0) : 0)"
+            return "\(model.prefillActive ? Int(model.prefillGaugeValue ?? 0) : 0)"
         case .decode:
-            return "\(model.currentStage == .decode ? Int(model.decodeGaugeValue ?? 0) : 0)"
+            return "\(model.decodeActive ? Int(model.decodeGaugeValue ?? 0) : 0)"
         case .context:
-            return "\(Int(model.lastContextUsedTokens ?? 0) / 1000)"
+            // Same compaction as prefill/decode: the field is 3 wide, so a 1M+ context
+            // ("1048") would shift its digits left out of the column.
+            let kTokens = Int(model.lastContextUsedTokens ?? 0) / 1000
+            if kTokens >= 1000 {
+                let k = kTokens / 1000
+                return k >= 100 ? "999+" : String(format: "%.0fk", Double(k))
+            }
+            return "\(kTokens)"
         case .ttft:
             return "\(Int(model.lastRequestTTFT ?? 0))"
         case .scheduler:

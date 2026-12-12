@@ -77,7 +77,7 @@ struct StockImport {
                 } else { skipped.append("\(flag) \(value) - not a port") }
             case "--max-context": out.run.maxContext = value; typedServe = true; changes.append("max context → \(value)")
             case "--max-memory": out.run.maxMemory = value; typedServe = true; changes.append("max memory → \(value)")
-            case "--kv-format" where value == "bf16" || value == "int8":
+            case "--kv-format" where value == "bf16" || value == "int8" || value == "nvfp4":
                 out.run.kvFormat = value; typedServe = true; changes.append("KV format → \(value)")
             case "--max-cache-disk": out.run.maxCacheDisk = value; typedServe = true; changes.append("SSD cache → \(value)")
             case "--language-only" where value == "true": out.run.languageOnly = true; changes.append("language only on")
@@ -207,6 +207,7 @@ struct StockImport {
             || out.run.languageOnly != base.run.languageOnly
             || out.run.servedModelName != base.run.servedModelName
             || out.run.pleMemory != base.run.pleMemory
+            || out.run.pleFileCache != base.run.pleFileCache
             || out.run.expertMemory != base.run.expertMemory
             || out.run.sparseKvMemory != base.run.sparseKvMemory
             || out.run.thinkingTokenBudget != base.run.thinkingTokenBudget
@@ -242,8 +243,6 @@ struct StockImport {
     }
 
     private static func label(forPath path: String) -> String {
-        var name = (path as NSString).lastPathComponent
-        if name.lowercased().hasSuffix(".gguf") { name = String(name.dropLast(".gguf".count)) }
-        return name
+        SavedModel.stripGGUF((path as NSString).lastPathComponent)
     }
 }
