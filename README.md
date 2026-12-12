@@ -32,6 +32,7 @@ The settings pane is accessible via the taskbar or command + comma:
 This is where you can check for SplashGUI updates, define the Splash engine version (the pinned version, Homebrew, always latest, or a manual version pin). Toggle macmon on, the taskbar widget, and import your model settings from the stock splash-app Incoai themselves make. 
 The taskbar monitor looks like this:
 ![macOS taskbar widget, showing context, prefill/decode, and some hardware stats](images/Taskbar.png)
+
 The upper light is for the engine itself (red when stopped, yellow when starting, green when running), and the bottom is for memory pressure (green when normal, yellow when under pressure, red when swapping heavily). The Context (X) and memory (M), prefill and decode, CPU (C) and GPU (G), wattage and temp (highest SoC temp), can each be toggled on or off in the drop-down:
 ![macOS drop-down menu showing hardware and engine status, taskbar widget toggles, and some other settings](images/Dropdown.png)
 It shows the engine version, serving IP/port, currently picked model, and lets you start/stop the engine from here. Also has some of the stats presented for an easy glance at what’s going on, and the toggles for the taskbar widget. 
