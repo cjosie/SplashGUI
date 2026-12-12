@@ -11,7 +11,7 @@ SplashGUI is MIT-licensed and ships **no engine code**, it is a SwiftUI front-en
 - **`Core/` is logic, `Views/` is presentation, `Core/AppModel` is the single `ObservableObject`.** Views bind to it directly; rules live in Core, not in views.
 - Some rules are deliberately single-sourced. Do not duplicate them:
   - `SplashServer.buildArguments`: the one argv builder (the exact launch command, including the LAN `--allowed-host` list).
-  - `ClientConfigs`: the one client-config writer (OpenCode / Zed / Claude Code / Codex / Pi).
+  - `ClientConfigs`: the one client-config writer (OpenCode / Zed / Pi).
   - `AppModel.enginePlan`: the pure (nonisolated static) engine-source mode table:
     `pinned` ignores custom fields, `homebrew` takes the brew payload at any version, `custom` requires all three, `latest` keeps the installed engine when the update check fails (never a silent downgrade).
   - `AppModel.portValid`, `AppModel.providerContextTokens`, `AppPaths.dataDir`, `CatalogModel.weightsBytes`, `EngineInstaller.isInstalled`.
@@ -20,14 +20,17 @@ SplashGUI is MIT-licensed and ships **no engine code**, it is a SwiftUI front-en
 
 ```
 Sources/SplashGUI/
+├── AppDelegate.swift          # window-close doesn't quit; only Cmd+Q ends the app + server
 ├── Core/
-│   ├── AppConfig.swift        # Codable config (schema 11), model catalog, AppPaths, ConfigStore
+│   ├── AppConfig.swift        # Codable config (schema 13), model catalog, AppPaths, ConfigStore
 │   ├── AppModel.swift         # live state: enginePlan, server lifecycle, 1s status poll + performance sampler, bindings
-│   ├── ClientConfigs.swift    # client config text generators (never edits a tool's config in place)
+│   ├── AppUpdater.swift       # SplashGUI self-update: release resolve → DMG download → sha256 → bundle swap
+│   ├── ClientConfigs.swift    # client config text generators (OpenCode / Zed / Pi; never edits a tool's config in place)
 │   ├── ConfigImporter.swift   # one-shot stock-Splash settings import (UserDefaults read, pure merge)
 │   ├── EngineFacts.swift      # model→engine-family resolution + cached `splash families` read
 │   ├── EngineInstaller.swift  # pinned engine download/install + Homebrew adoption + headless CLI
-│   ├── EngineResolver.swift   # latest-release resolver (GitHub API) → EnginePin, nil on any failure
+│   ├── EngineResolver.swift   # latest-release resolver (via GitHubAPI) → EnginePin, nil on any failure
+│   ├── GitHubAPI.swift        # shared anonymous GitHub REST helpers (EngineResolver + AppUpdater)
 │   ├── HardwareSampler.swift  # macmon child: hardware history, power peaks, chart clock
 │   ├── JSONLStore.swift       # shared day-file JSONL base (append, retention purge)
 │   ├── Macmon.swift           # macmon pin, download/verify, Homebrew adoption, version probe
@@ -37,17 +40,20 @@ Sources/SplashGUI/
 │   ├── SessionProxy.swift     # logging front: byte pipe on the public port + HTTP/SSE parse layer
 │   ├── SplashClient.swift     # /status decoder (StatusSnapshot) + HTTP client
 │   ├── SSDCache.swift         # SSD tier dir + usage probe
-│   └── SplashServer.swift     # serve process launch, argv builder, LogRing
+│   ├── SplashServer.swift     # serve process launch, argv builder, LogRing
+│   ├── TaskbarController.swift # menu-bar widget: NSStatusItem + drop-down; pure display, consent stays elsewhere
+│   └── TaskbarStats.swift     # taskbar stat set: bar/menu grouping, formatting (pure, harness-safe)
 └── Views/
-    ├── RootView.swift         # @main, sidebar, custom title bar, footer, headless probes
+    ├── RootView.swift         # @main, sidebar, custom title bar, footer, config-error banner, headless probes
     ├── SettingsLayout.swift   # full-width SettingsPage / SettingsSection cards, shared fields
-    ├── EngineTab.swift        # engine source/pin, SSD cache, Neural-engine settings
-    ├── ModelTab.swift         # model identity + load settings, log pane, import/add-local
-    ├── ServeTab.swift         # access (LAN/hosts/origins/key), effort & sampling, limits, client configs
+    ├── AppSettingsView.swift  # ⌘, Settings: Updates card (app update + engine source), Monitoring toggles, stock import
+    ├── EngineTab.swift        # launch-on-start, installed-engine readout, Neural engine + timing, SSD cache, log pane
+    ├── ModelTab.swift         # picker/identity/sizing/KV/state precisions, run options; sampling, effort, thinking knobs
+    ├── ServeTab.swift         # access (LAN/hosts/origins/key), chat template, limits, decode share, sleep, client configs
     ├── LoggingTab.swift       # session + performance logging, storage stats, live tail
     ├── StatusTab.swift        # slim RAM/Disk bars, Splash budget bar, chart, metric cards
-    ├── HardwareSection.swift  # macmon card row + hardware chart (opt-in)
-    └── StatusWidgets.swift    # title-bar controls, chips, SegmentBar, fields, TimeSeriesChart
+    ├── HardwareSection.swift  # hardware readout on Status + chart (enable/disable lives in ⌘, Settings)
+    └── StatusWidgets.swift    # toolbar controls, chips, SegmentBar, fields, TimeSeriesChart
 scripts/
 ├── bundle-app.sh              # dev bundle; --release = Developer ID + notarized DMG
 ├── release.sh                 # tag + push + gh release create (maintainers)
@@ -69,7 +75,7 @@ scripts/bundle-app.sh --open    # ad-hoc signed build/SplashGUI.app
 ## Tests
 
 ```sh
-scripts/profile-test/run.sh     # the headless harness (293 assertions against the real AppModel)
+scripts/profile-test/run.sh     # the headless harness (392 assertions against the real AppModel)
 ```
 
 - **Quit SplashGUI first.** The harness refuses to run while the app is up: it trades your live `config.json` for a fixture and restores it via a trap on exit. Note that `HOME=<tmp>` does *not* redirect `applicationSupportDirectory` on macOS. Tests always touch the real data dir, which is why the backup/restore exists.
@@ -112,7 +118,7 @@ The synthesized `Decodable` throws on a **missing** non-optional key even when t
 - English, sentence case, no em dashes in user-facing copy unless you're quoting Dragon's Dogma dialogue.
 - Prefer `.help(...)` tooltips over inline prose; inline `.caption` only for facts a user needs without hovering. A tooltip that quotes a number **names its source** (model card, Metal ceiling, engine's own limit). Never present a value as arbitrary.
 - Applying card values is an explicit click ("Reset to model card", the thinking-off link), never a side effect of switching models or effort.
-- The footer is the single error surface; there is no error banner.
+- Engine/serve state errors live in the phase footer; config load/save failures get their own red banner at the top of the detail column (`RootView.configErrorBanner`).
 
 ## Working with the Splash engine
 

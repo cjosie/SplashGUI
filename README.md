@@ -1,32 +1,43 @@
 # SplashGUI
-
-A native macOS SwiftUI frontend for the [Splash](https://github.com/incoai/splash) inference engine. Developed because I wasn't aware Splash offered their own desktop app, and I wanted to see stats and specific settings in a layout I liked.
-
-SplashGUI is only a frontend. The engine binary is downloaded from the upstream project at first launch; see [the engine's README](https://github.com/incoai/splash) for how the engine itself works.
+SwiftUI frontend for the [Splash](https://github.com/incoai/splash) inference engine. Developed because I wasn't aware Splash offered their own desktop app, and I wanted to see stats and specific settings in a layout I liked.
 
 ## Features
 The top bar is always present, and shows engine status (while loading) and context usage (once loaded). It has a prefill/decode block that'll flip green for whichever the model is currently doing, the server URL (and configurable port setting), the apply & restart button, and the start/stop button. There's 5 tabs with additional settings and information:
-#### Engine Tab
+
+### Engine Tab
 ![SplashGUI Engine tab, showing splash engine settings](images/Engine.png)
-Run on startup, Splash version controls, SSD cache settings, Neural Engine settings.
+Start Splash server when SplashGUI starts, Neural Engine settings, idle/stop config, SSD caching, etc. 
 
-#### Model Tab
+### Model Tab
 ![Model tab, showing model weight and other load settings](images/Model.png)
-Now has an "Import from Splash" option, it will pop up a preview of what it brings over for your confirmation. Should now properly expose all the options Splash offers (there will be a couple more if it recognizes the model as an MoE, for example). 
+The model settings. Shows available settings for a given model, so some will appear/dissappear. Configs are saved on entry and tagged to the model ID, so they'll come back when you toggle back to that model. Sampling settings changed here pass the appropriate args to the Splash server, so it should run as expected with the built-in web chat as well.
 
-#### Serve Tab
+### Serve Tab
 ![Serve tab, showing server, request, and network settings](images/Serve.png)
-Reasoning settings, idle timeout, request limits. Now exposes the allowed hosts settings, api key option and other network settings, and keeps the sampling settings + json templates for providers. 
+Serving settings. Serve to LAN, served name, set an API key, allowed hosts and origins, concurrency, etc. JSON templates for OpenCode, Pi, and Zed at the bottom (these auto-fill with the settings from the model page). 
 
-#### Logging Tab
+### Logging Tab
 ![Logging tab, showing options to log requests, include or exclude LAN clients, and log model performance counters,](images/Logging.png)
-Log requests (full message, tool call, thinking output logs), can be toggled on/off for LAN requests as well. Logging performance samples will track the model performance stats from the Status page, on a 1/5/10 second interval. It does not currently track the hardware stats. 
+Logging saves the entire chat transcript (messages, tool calls, responses, etc), using a loopback proxy that claims the set port (8095 by default, meaning Splash itself runs on 8096). Performance samples logs the information from the status page on 1, 5, or 10 second ticks. You can set a date/time range and export as JSON, or human-readable (markdown for transcripts, csv for performance). 
 
-#### Status Tab
+### Status Tab
 ![status tab, displaying token per second and other stats, plus a chart graphing the main ones](images/Status.png)
 Status tab: monitoring. Shows time to first token, prefill, decode, draft acceptance, cache hit, etc. Graphs prefill tok/s, decode tok/s, cache hit percentage, and draft accept percentage. Now shows total RAM and Disk states up top, and then the Splash memory budget details below. 
 
-Massive shout to macmon: [macmon](https://github.com/vladkens/macmon). It’s an MIT licensed, sudo-less [name]top type utility. It has a serve function + can be easily ran as a child process and piped back. SplashGUI can now use it to show hardware stats on the Status page. It can pull it from GitHub itself, or use a homebrew install same as for the Splash engine itself. It requires a one-time opt-in on the Status page, since it’s a separate utility that’ll be installed or polled on your computer. 
+Massive shout to macmon: [macmon](https://github.com/vladkens/macmon). It’s an MIT licensed, sudo-less “top" type utility. SplashGUI can use it for hardware monitoring. Disabled by default, since it’s a separate download. The app will pull it itself when enabled, or use the homebrew install, which you can get with `brew install macmon`. 
+
+### Additional Features
+The settings pane is accessible via the taskbar or command + comma:
+![settings pane, showing engine version, macmon, taskbar, and model settings import options](images/SettingsPane.png)
+This is where you can check for SplashGUI updates, define the Splash engine version (the pinned version, Homebrew, always latest, or a manual version pin). Toggle macmon on, the taskbar widget, and import your model settings from the stock splash-app Incoai themselves make. 
+The taskbar monitor looks like this:
+![macOS taskbar widget, showing context, prefill/decode, and some hardware stats](images/Taskbar.png)
+The upper light is for the engine itself (red when stopped, yellow when starting, green when running), and the bottom is for memory pressure (green when normal, yellow when under pressure, red when swapping heavily). The Context (X) and memory (M), prefill and decode, CPU (C) and GPU (G), wattage and temp (highest SoC temp), can each be toggled on or off in the drop-down:
+![macOS drop-down menu showing hardware and engine status, taskbar widget toggles, and some other settings](images/Dropdown.png)
+It shows the engine version, serving IP/port, currently picked model, and lets you start/stop the engine from here. Also has some of the stats presented for an easy glance at what’s going on, and the toggles for the taskbar widget. 
+
+### Issues
+If you run into any bugs, don’t like how something is laid out, think I should remove or add anything, please file an Issue here on GitHub. 
 
 ## Requirements
 
@@ -40,48 +51,9 @@ Download the latest `SplashGUI-<version>.dmg` from [Releases](https://github.com
 
 On first launch the app checks for a Homebrew install, if not present then it downloads the Splash engine into its application support directory. Model weights are downloaded from Hugging Face when you start a model.
 
-## The model catalogue
-
-The picker ships Splash's own list. Download sizes are the engine's own figures and **include the auto-paired DFlash2 speed draft and vision projector**, the same basis the app's "too large for this Mac" warning uses.
-
-| Model | Download | Smallest Mac | Notes |
-| --- | --- | --- | --- |
-| Qwen3.6-35B-A3B Q4_K_M (GGUF) | 24 GB | 36 GB | Fast all-rounder |
-| Qwen3.6-35B-A3B MLX 4-bit | 21 GB | 36 GB | Fast all-rounder |
-| Qwen3.6-35B-A3B Q2_K_XL (GGUF) | 14 GB | 24 GB | Fast all-rounder |
-| Qwen3.8-27B Q4_K_M (GGUF) | 21 GB | 36 GB | Strongest at this size, slower |
-| Qwen3.8-27B MLX 4-bit | 20 GB | 36 GB | Strongest at this size, slower |
-| Qwen3.8-27B IQ3_XXS (GGUF) | 16 GB | 24 GB | Strongest at this size, slower |
-| Qwen3.8-Flash-Next IQ3_S (GGUF) | 86 GB | 96 GB | Most capable |
-| Qwen3.8-Flash-Next Q2_0 (GGUF) | 69 GB | 64 GB | Most capable |
-| Qwen3.8-Flash-Next MLX 4-bit | 113 GB | 96 GB | Most capable |
-| Flint Q4_K_XL (GGUF) | 26 GB | 48 GB | Text only |
-| Flint MLX 3-4bit | 18 GB | 36 GB | Text only |
-| Inkling-2-Mini Q4_K_M (GGUF) | 18 GB | 36 GB | Agentic all-rounder |
-| Inkling-2-Mini MLX 4-bit | 18 GB | 36 GB | Agentic all-rounder |
-| Inkling-2-Mini IQ3_XXS (GGUF) | 13 GB | 24 GB | Agentic all-rounder |
-| Ornith-1.5-122B Q4_K_XL (GGUF) | 82 GB | 128 GB | Largest model |
-| Ornith-1.5-122B MLX 4-bit | 71 GB | 128 GB | Largest model |
-| Ternary-Bonsai 2 27B PQ2_0 | 12 GB | 24 GB | Smallest download |
-| Custom… | — | — | Any `owner/repo[:variant]` |
-
-Entries verified on hardware carry an exact Hugging Face revision and file digest (today: IQ3_XXS and Bonsai PQ2_0), so a re-upload under the same name can't silently change what your Mac loads; the rest follow the engine's default resolution.
-
-## Confirmed models for the Custom slot
-
-Outide of Splash's list, these have ran well for me. Paste the ID into **Custom…**:
-
-| Model ID | Notes |
-| --- | --- |
-| `cjosie/Qwen3.8-27B-MLX-4bit-GPTQ` | My own quant and daily driver, based on sub-agent work in swift, typescript, go, and rust projects. Achieves the same, occasionally slightly better, results in my work as the flat 4-bit MLX quant from mlx-community. |
-| `unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS` | ~19 GB with draft + vision; comfortable on 32 GB+ Macs |
-| `unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL` | Dynamic 4-bit with 6-bit layers; the quality pick of the GGUF family |
-
-Custom entries are unpinned (no revision/hash pre-flight) until saved to the list. 
-
 ## Using the server
 
-While the server is running it exposes an OpenAI-compatible API at `http://localhost:8095/v1` (port configurable in the title bar). Any client that speaks that API can point at it. For a quick start without any external tool, the engine also serves a built-in web chat page in the browser ("Built-in web chat page" toggle, on by default).
+While the server is running it exposes an OpenAI-compatible API at `http://localhost:8095/v1` (port configurable in the title bar). Any client that speaks that API can point at it. For a quick chat, you can toggle Splash's own webUI on in the Serve tab ("Built in web chat page") .
 
 Turn on "Serve on LAN" (Serve tab) to let other machines on your network connect: the server binds every interface and the title bar shows this Mac's LAN address to copy. There is no API key by default (you can set one in the Serve tab). macOS may prompt to allow incoming connections for the Splash engine the first time.
 
@@ -125,7 +97,7 @@ scripts/release.sh                # tags, pushes, and creates the GitHub release
 ```
 
 ## AI Disclosure
-I use LLMs for code generation/research/assistance/etc. Built with a combination of Claude Code and (now mostly) open-weight models. Open models used include: DeepSeek V4.1 Flash, GLM 5.3/5.3 flash, Qwen 3.8 Flash-Next and 27B Dense, and Inkling 2 Mini.
+I use LLMs for code generation/research/assistance/etc. Built with a combination of Claude Code and (now mostly) open-weight models. Open models used include: DeepSeek V4.1 Flash, GLM 5.3/5.3 flash, Qwen 3.8 Flash-Next and 27B Dense, and Inkling 2 Mini. Now mainly using Qwen4-35b. 
 
 ## Contributing
 
