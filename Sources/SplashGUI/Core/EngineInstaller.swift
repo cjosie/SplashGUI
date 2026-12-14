@@ -27,9 +27,9 @@ final class EngineInstaller: ObservableObject {
 
     // Bumping the engine is an app release; AppConfig's engine*Override fields are the escape hatch.
     static let defaultPin = EnginePin(
-        version: "1.8.0",
-        sha256: "b7c16546f663a8ba40270951248db0ee7c72ec482f644fa574cac30e80a9255a",
-        url: "https://github.com/incoai/splash/releases/download/1.8.0/splash-1.8.0-arm64-macos26.tar.gz"
+        version: "1.8.1",
+        sha256: "a0870c23da7f04941a1ebccdbd3ac6bbe9a7baf2eb5b0d4a6f5f03a4393d08a9",
+        url: "https://github.com/incoai/splash/releases/download/1.8.1/splash-1.8.1-arm64-macos26.tar.gz"
     )
 
     static let fm = FileManager.default

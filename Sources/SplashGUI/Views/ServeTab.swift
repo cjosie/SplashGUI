@@ -120,7 +120,15 @@ struct ServeTab: View {
                 range: 0...1, step: 0.05, digits: 2
             )
             .frame(maxWidth: 420, alignment: .leading)
-            .help("When a long prompt prefills while other requests decode, each prefill slice owes this fraction of its own duration to the decoding lanes. 0.5 default; higher keeps in-flight outputs fast at the cost of the new prompt's TTFT; 0 alternates one command each. Only matters under concurrency.")
+            .help("A scheduler knob for concurrent requests (serve --decode-share): while a new prompt prefills and other requests are decoding, each unit of prefill time owes this much decode time to the lanes already answering. 0.5 (the default); higher keeps in-flight outputs fast at the cost of the new prompt's TTFT; 0 alternates one command each. A lone request is unaffected. Restart to apply.")
+            // Engine 1.8.1's power knob at the stock app's three Energy Mode points, beside the
+            // other concurrency-shaping one. The field stores whole percents; the picker drives
+            // a String view of it.
+            pickerRow("GPU share",
+                      Binding(get: { String(model.config.run.gpuShare) },
+                              set: { if let v = Int($0) { model.config.run.gpuShare = v } }),
+                      options: [("High Performance", "100"), ("Balanced", "75"), ("Power Saver", "50")])
+            .help("How much GPU time this server claims (serve --gpu-share, engine 1.8.1): High Performance (the default) leaves no pauses; Balanced and Power Saver cap the engine at 75% and 50% of GPU time, so it draws less power and the fans may slow down while answers come about that much slower. Restart to apply.")
             Toggle("Let the Mac sleep while requests run", isOn: $model.config.run.allowIdleSleep)
                 .help("Stop asking macOS to keep the machine awake during requests (serve --allow-idle-sleep). Off (the default) the Mac stays awake until requests finish; the display may still sleep. Restart to apply.")
         }

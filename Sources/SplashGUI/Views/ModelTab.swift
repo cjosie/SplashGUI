@@ -122,14 +122,25 @@ struct ModelTab: View {
             // The run options moved from the right column (owner, session 10): how the model
             // runs, not how it thinks.
             if model.capabilityFlags.loops {
-                LabeledField("Loop adapter", $model.config.run.loopAdapter, width: 220, prompt: "owner/repo:folder")
-                    .help("A looped-Qwen4 adapter's folder (serve --loop-adapter), local or a Hub repository as OWNER/REPO:FOLDER. Example: sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2 runs the loop it names over this Qwen4-35B-A3B model, repeating its middle layers two or three times a token. Blank serves the model unlooped. Restart to apply.")
+                HStack(spacing: 6) {
+                    LabeledField("Loop adapter", $model.config.run.loopAdapter, width: 220, prompt: "owner/repo:folder")
+                    Button("Choose…") { chooseLoopDir() }
+                }
+                .help("A looped-Qwen4 adapter's folder (serve --loop-adapter), local or a Hub repository as OWNER/REPO:FOLDER. Example: sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2 runs the loop it names over this Qwen4-35B-A3B model, repeating its middle layers two or three times a token. Blank serves the model unlooped. Restart to apply.")
             }
+            // Engine 1.8.1's runtime LoRA. No family fact gates it: the engine applies PEFT
+            // adapters at inference time across the formats it loads.
+            HStack(spacing: 6) {
+                LabeledField("LoRA adapter", $model.config.run.loraDir, width: 220, prompt: "path or owner/repo[:folder]")
+                Button("Choose…") { chooseLoraDir() }
+            }
+            .help("A PEFT LoRA adapter (launcher serve --lora, engine 1.8.1), applied at runtime without changing the model's weights. A local folder, or a Hub repository as OWNER/REPO[:FOLDER] — the app fetches a Hub adapter into its cache before starting, and a complete download works offline. Choose… picks a local folder. Blank serves the model unadapted. Restart to apply.")
             if model.memoryKnobs.ple {
                 LabeledField("PLE memory", $model.config.run.pleMemory, width: 120, prompt: "e.g. 2G")
                     .help("RAM held for the PLE n-gram table of a model that has one (Qwen3.8-Flash-Next, Qwen4-35B-A3B), e.g. 2G; the rest streams from the SSD. Blank leaves it to the engine, which streams when RAM cannot hold the whole table. Restart to apply.")
-                Toggle("PLE file cache", isOn: $model.config.run.pleFileCache)
-                    .help("Read the PLE table's scales and biases through the macOS file cache while RAM has room (serve --ple-file-cache, engine 1.8.0): a row the row cache lacks becomes one SSD read instead of three. Off leaves every row read uncached; GGUF rows read uncached either way. Restart to apply.")
+                pickerRow("PLE file cache", $model.config.run.pleFileCache,
+                          options: [("auto", "auto"), ("off", "off"), ("on", "on")])
+                    .help("Read the streamed PLE table's rows through the macOS file cache, so rows read before — by this server or an earlier one — are copies of their kept pages instead of SSD reads (serve --ple-file-cache). Auto (the engine default since 1.8.1) keeps an MLX checkpoint's table cached on a Mac of 48 GB or more while its file cache is above its floor; on forces it; off reads every row uncached. Restart to apply.")
             }
             if model.memoryKnobs.expert {
                 LabeledField("Expert memory", $model.config.run.expertMemory, width: 120, prompt: "e.g. 16G")
@@ -183,7 +194,7 @@ struct ModelTab: View {
             SamplingFieldRow(label: "Min-p",
                              value: clamped(model.samplingBinding("min_p", \.minP), 0...1),
                              enabled: model.serveClient.carries(.minP),
-                             help: "Drops tokens whose probability is below this fraction of the most likely token's. Splash accepts 0 to 1. The Bonsai card asks for 0.05 in thinking mode.")
+                             help: "Drops tokens whose probability is below this fraction of the most likely token's. Splash accepts 0 to 1. The Bonsai 2.5 card asks for 0.0 in both modes.")
             HStack(spacing: 10) {
                 Text("Seed")
                     .lineLimit(1)
@@ -239,31 +250,39 @@ struct ModelTab: View {
             LabeledField("Thinking end text", $model.config.run.thinkingEndText, width: 220, prompt: "engine default")
                 .help("Text that ends thinking where the thinking budget runs out (serve --thinking-end-text), e.g. a sentence that turns to the answer, then </think> as its last token. Blank leaves the close the model's chat template writes. Restart to apply.")
             if model.capabilityFlags.strictThinking {
-                Toggle("Finish thinking", isOn: $model.config.run.strictThinking)
-                    .help("Never let a reply end inside its opening thinking block (serve --strict-thinking): while the thinking is open, a stop token cannot end the output, so the answer always follows the reasoning. Off is the engine default. Restart to apply.")
+                pickerRow("Finish thinking", $model.config.run.strictThinking,
+                          options: [("off", "off"), ("auto", "auto"), ("on", "on")])
+                    .help("Never let a reply end inside its opening thinking block (serve --strict-thinking): while the thinking is open, a stop token cannot end the output, so the answer always follows the reasoning. Auto holds only the requests that offer tools; on holds every thinking request; off (the engine default) none. Restart to apply.")
             }
             Toggle("Language only (skip vision)", isOn: $model.config.run.languageOnly)
                 .help("Serve text only: skips loading the vision projector, saving memory. Restart to apply.")
         }
     }
 
-    // A label + segmented picker row (the schema-10 format pickers). `options` pairs display
-    // text with the value stored; the stored value equal to the engine's default emits no flag.
-    private func pickerRow(_ title: String, _ selection: Binding<String>, options: [(String, String)]) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            Picker(title, selection: selection) {
-                ForEach(options, id: \.1) { text, value in
-                    Text(text).tag(value)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            Spacer()
+    // Directories-only panel for the adapter fields: starts at the current value when it is a
+    // local folder (a Hub repo spelling has no directory to start from).
+    private func chooseAdapterDirectory(message: String, current: String, assign: (String) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = message
+        if !current.isEmpty, FileManager.default.fileExists(atPath: current) {
+            panel.directoryURL = URL(fileURLWithPath: current)
         }
+        if panel.runModal() == .OK, let url = panel.url {
+            assign(url.path)
+        }
+    }
+
+    private func chooseLoraDir() {
+        chooseAdapterDirectory(message: "Choose the LoRA adapter's folder.",
+                               current: model.config.run.loraDir) { model.config.run.loraDir = $0 }
+    }
+
+    private func chooseLoopDir() {
+        chooseAdapterDirectory(message: "Choose the loop adapter's folder.",
+                               current: model.config.run.loopAdapter) { model.config.run.loopAdapter = $0 }
     }
 
     // Shown only when thinking is actually off AND the model is in the catalog, i.e. only where

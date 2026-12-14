@@ -46,11 +46,11 @@ struct RunConfig: Codable, Equatable {
     var pleMemory: String = ""
     var expertMemory: String = ""
     var sparseKvMemory: String = ""
-    // Read a PLE model's streamed-table scales/biases through the macOS file cache while RAM
-    // has room (serve --ple-file-cache, engine 1.8.0): a row the row cache lacks becomes one
-    // SSD read instead of three. Off is the engine default; GGUF rows read uncached either
-    // way. Same ple_table gate as pleMemory.
-    var pleFileCache: Bool = false
+    // Read a PLE model's streamed-table rows through the macOS file cache (serve
+    // --ple-file-cache): "off" / "auto" / "on", "auto" the engine's default since 1.8.1 (an
+    // MLX checkpoint's table on a Mac of 48 GB or more while its file cache is above its
+    // floor; off elsewhere). Same ple_table gate as pleMemory.
+    var pleFileCache: String = "auto"
     // How this model's weights load (serve --weights): "original" as the files store it, "auto"
     // lets the engine Q8_0 the BF16/F16 projections, experts and head. "original" is the engine
     // default, so buildArguments passes the flag only on "auto". A property of the model's files,
@@ -73,12 +73,17 @@ struct RunConfig: Codable, Equatable {
     // e.g. a sentence turning to the answer then </think>. "" = the chat template's own close.
     // Pairs with thinkingTokenBudget, so it rides the profile.
     var thinkingEndText: String = ""
-    // Never end a reply inside its opening thinking block (serve --strict-thinking, engine
-    // 1.7.8): while a request's thinking is open, a stop token cannot end the output. Off is
-    // the engine default. A thinking-request guard like thinkingTokenBudget, so it rides the
-    // profile; the Model tab shows it only where the model's chat format switches reasoning by
-    // prompt (the engine's families command does not report that fact — see capabilityFlags).
-    var strictThinking: Bool = false
+    // Never end a reply inside its opening thinking block (serve --strict-thinking): while a
+    // request's thinking is open, a stop token cannot end the output. "off" / "auto" / "on",
+    // "off" the engine's default; auto holds only the requests that offer tools. A
+    // thinking-request guard like thinkingTokenBudget, so it rides the profile; the Model tab
+    // shows it only where the model's chat format switches reasoning by prompt (the engine's
+    // families command does not report that fact — see capabilityFlags).
+    var strictThinking: String = "off"
+    // A local PEFT LoRA adapter directory (launcher serve --lora, engine 1.8.1): applied at
+    // runtime without changing the base weights. Blank is none (the engine default). Model-
+    // specific like loopAdapter — an adapter names a target — so it rides the profile.
+    var loraDir: String = ""
     // A looped-Qwen4 adapter's folder (serve --loop-adapter, engine 1.7.8): local, or a Hub
     // repository as OWNER/REPO:FOLDER, running its named loop over a Qwen4-35B-A3B target.
     // Blank is none (the engine default). Model-specific like the rest of the profile, and the
@@ -112,6 +117,11 @@ struct RunConfig: Codable, Equatable {
     // default (8K). The engine refuses a non-default spacing with the tier off, so
     // buildArguments passes it only when a cache quota is in effect.
     var cacheHistorySpacing: String = ""
+    // The share of the time the engine keeps the GPU at work (serve --gpu-share, engine
+    // 1.8.1): 50 to 100, 100 the default (no pauses). Below 100 each command owes a pause,
+    // so the GPU draws less power and the fans may slow while answers come about that much
+    // slower. Engine-wide like decodeShare, so it stays in RunConfig.
+    var gpuShare: Int = 100
     // ── Schema 10: the full-exposure pass. Every remaining serve option as of engine 1.7.4,
     // split by the
     // (b)/(c) ownership rule: what describes a model rides the profile (weights, stateFormat,
@@ -173,9 +183,9 @@ struct RunConfig: Codable, Equatable {
         case allowedHosts, allowedOrigins, apiKey, maxCacheDiskWrites, cacheDir, cacheHistorySpacing
         case samplingDefaults, reasoningEffortOverride, chatTemplateFile
         case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout
-        case queueSize, maxConcurrentRequests, disableANE, recalibrateANE, allowIdleSleep
+        case queueSize, maxConcurrentRequests, disableANE, recalibrateANE, allowIdleSleep, gpuShare
         case weights, stateFormat, cachedStates, activations, thinkingEndText
-        case strictThinking, loopAdapter
+        case strictThinking, loopAdapter, loraDir
         case schemaVersion
     }
 
@@ -205,7 +215,8 @@ struct RunConfig: Codable, Equatable {
         pleMemory = try c.decodeIfPresent(String.self, forKey: .pleMemory) ?? d.pleMemory
         expertMemory = try c.decodeIfPresent(String.self, forKey: .expertMemory) ?? d.expertMemory
         sparseKvMemory = try c.decodeIfPresent(String.self, forKey: .sparseKvMemory) ?? d.sparseKvMemory
-        pleFileCache = try c.decodeIfPresent(Bool.self, forKey: .pleFileCache) ?? d.pleFileCache
+        pleFileCache = try decodeMode(c, .pleFileCache, legacyTrue: "on", legacyFalse: "auto",
+                                      fallback: d.pleFileCache)
         allowedHosts = try c.decodeIfPresent([String].self, forKey: .allowedHosts) ?? d.allowedHosts
         allowedOrigins = try c.decodeIfPresent([String].self, forKey: .allowedOrigins) ?? d.allowedOrigins
         apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? d.apiKey
@@ -228,13 +239,16 @@ struct RunConfig: Codable, Equatable {
         disableANE = try c.decodeIfPresent(Bool.self, forKey: .disableANE) ?? d.disableANE
         recalibrateANE = try c.decodeIfPresent(Bool.self, forKey: .recalibrateANE) ?? d.recalibrateANE
         allowIdleSleep = try c.decodeIfPresent(Bool.self, forKey: .allowIdleSleep) ?? d.allowIdleSleep
+        gpuShare = try c.decodeIfPresent(Int.self, forKey: .gpuShare) ?? d.gpuShare
         weights = try c.decodeIfPresent(String.self, forKey: .weights) ?? d.weights
         stateFormat = try c.decodeIfPresent(String.self, forKey: .stateFormat) ?? d.stateFormat
         cachedStates = try c.decodeIfPresent(String.self, forKey: .cachedStates) ?? d.cachedStates
         activations = try c.decodeIfPresent(String.self, forKey: .activations) ?? d.activations
         thinkingEndText = try c.decodeIfPresent(String.self, forKey: .thinkingEndText) ?? d.thinkingEndText
-        strictThinking = try c.decodeIfPresent(Bool.self, forKey: .strictThinking) ?? d.strictThinking
+        strictThinking = try decodeMode(c, .strictThinking, legacyTrue: "on", legacyFalse: "off",
+                                        fallback: d.strictThinking)
         loopAdapter = try c.decodeIfPresent(String.self, forKey: .loopAdapter) ?? d.loopAdapter
+        loraDir = try c.decodeIfPresent(String.self, forKey: .loraDir) ?? d.loraDir
         // No `?? d.schemaVersion` on purpose: an absent key stays nil (pre-versioning), which
         // is what lets the migration ladder's `?? 1` guards fire for keyless configs.
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion)
@@ -281,18 +295,33 @@ struct RunConfig: Codable, Equatable {
     // Schema 11 joins too: the two engine-1.7.8 options each act on one family fact, so a stale
     // value must not ride to a model whose family lacks it. Schema 13 (engine 1.8.0): pleFileCache
     // joins the ple gate, and a stale nvfp4 kv-format resets to Auto for a family that was never
-    // trained with it (the engine's own refusal names the families that take it).
+    // trained with it (the engine's own refusal names the families that take it). Schema 14
+    // (engine 1.8.1): the two cleared fields became mode strings, so they reset to their own
+    // defaults ("auto" / "off") rather than riding a stale mode.
     mutating func clearingUnsupportedMemoryKnobs(forModelID id: String) {
         let k = CatalogModel.memoryKnobs(forID: id)
-        if !k.ple { pleMemory = ""; pleFileCache = false }
+        if !k.ple { pleMemory = ""; pleFileCache = "auto" }
         if !k.expert { expertMemory = "" }
         if !k.sparseKv { sparseKvMemory = "" }
         if !k.state { stateFormat = "fp32"; cachedStates = "int8" }
         if !k.nvfp4, kvFormat == "nvfp4" { kvFormat = "auto" }
         let caps = CatalogModel.capabilityFlags(forModelID: id)
-        if !caps.strictThinking { strictThinking = false }
+        if !caps.strictThinking { strictThinking = "off" }
         if !caps.loops { loopAdapter = "" }
     }
+}
+
+// Schema 14 turned two booleans (--ple-file-cache, --strict-thinking) into mode strings; a
+// config written before that carries a JSON boolean under the key, which decoding as a String
+// would throw on — dropping the whole config to factory. This maps the legacy values onto the
+// modes: an untouched false meant "the engine's default", which for --ple-file-cache 1.8.1
+// flipped off→auto, while --strict-thinking's default stayed off.
+fileprivate func decodeMode<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K,
+                                          legacyTrue: String, legacyFalse: String,
+                                          fallback: String) throws -> String {
+    if let s = try? c.decode(String.self, forKey: key) { return s }
+    if let b = try? c.decode(Bool.self, forKey: key) { return b ? legacyTrue : legacyFalse }
+    return fallback
 }
 
 // The app's shipped starting point: the thinking-mode sampling every model in the catalog's card
@@ -367,7 +396,7 @@ struct ModelProfile: Codable, Equatable {
     var pleMemory: String = ""
     var expertMemory: String = ""
     var sparseKvMemory: String = ""
-    var pleFileCache: Bool = false
+    var pleFileCache: String = "auto"
     var thinkingTokenBudget: String = ""
     var verifyRowsAll: Bool = false
     // Schema-10 model-shape fields (see RunConfig for what each flag means): how the weights
@@ -378,8 +407,11 @@ struct ModelProfile: Codable, Equatable {
     var activations: String = ""
     var thinkingEndText: String = ""
     // Schema 11 (engine 1.7.8): the finish-thinking guard and the loop adapter — see RunConfig.
-    var strictThinking: Bool = false
+    // Schema 14 (engine 1.8.1): the guard became a mode string, and the LoRA adapter directory
+    // joined as a model-specific field.
+    var strictThinking: String = "off"
     var loopAdapter: String = ""
+    var loraDir: String = ""
 
     // Tolerant decoder (the Codable trap): profiles saved before `auto` existed must decode
     // with it at its default, not throw — a nested failure drops the whole config to factory.
@@ -389,11 +421,11 @@ struct ModelProfile: Codable, Equatable {
          maxMemory: String, kvFormat: String, languageOnly: Bool,
          servedModelName: String,
          pleMemory: String, expertMemory: String, sparseKvMemory: String,
-         pleFileCache: Bool,
+         pleFileCache: String,
          thinkingTokenBudget: String, verifyRowsAll: Bool,
          weights: String, stateFormat: String, cachedStates: String,
          activations: String, thinkingEndText: String,
-         strictThinking: Bool, loopAdapter: String) {
+         strictThinking: String, loopAdapter: String, loraDir: String) {
         self.sampling = sampling
         self.auto = auto
         self.maxContext = maxContext
@@ -414,6 +446,7 @@ struct ModelProfile: Codable, Equatable {
         self.thinkingEndText = thinkingEndText
         self.strictThinking = strictThinking
         self.loopAdapter = loopAdapter
+        self.loraDir = loraDir
     }
 
     enum CodingKeys: String, CodingKey {
@@ -421,7 +454,7 @@ struct ModelProfile: Codable, Equatable {
         case servedModelName
         case pleMemory, expertMemory, sparseKvMemory, pleFileCache, thinkingTokenBudget, verifyRowsAll
         case weights, stateFormat, cachedStates, activations, thinkingEndText
-        case strictThinking, loopAdapter
+        case strictThinking, loopAdapter, loraDir
     }
 
     init(from decoder: Decoder) throws {
@@ -437,7 +470,8 @@ struct ModelProfile: Codable, Equatable {
         pleMemory = try c.decodeIfPresent(String.self, forKey: .pleMemory) ?? d.pleMemory
         expertMemory = try c.decodeIfPresent(String.self, forKey: .expertMemory) ?? d.expertMemory
         sparseKvMemory = try c.decodeIfPresent(String.self, forKey: .sparseKvMemory) ?? d.sparseKvMemory
-        pleFileCache = try c.decodeIfPresent(Bool.self, forKey: .pleFileCache) ?? d.pleFileCache
+        pleFileCache = try decodeMode(c, .pleFileCache, legacyTrue: "on", legacyFalse: "auto",
+                                      fallback: d.pleFileCache)
         thinkingTokenBudget = try c.decodeIfPresent(String.self, forKey: .thinkingTokenBudget) ?? d.thinkingTokenBudget
         verifyRowsAll = try c.decodeIfPresent(Bool.self, forKey: .verifyRowsAll) ?? d.verifyRowsAll
         weights = try c.decodeIfPresent(String.self, forKey: .weights) ?? d.weights
@@ -445,8 +479,10 @@ struct ModelProfile: Codable, Equatable {
         cachedStates = try c.decodeIfPresent(String.self, forKey: .cachedStates) ?? d.cachedStates
         activations = try c.decodeIfPresent(String.self, forKey: .activations) ?? d.activations
         thinkingEndText = try c.decodeIfPresent(String.self, forKey: .thinkingEndText) ?? d.thinkingEndText
-        strictThinking = try c.decodeIfPresent(Bool.self, forKey: .strictThinking) ?? d.strictThinking
+        strictThinking = try decodeMode(c, .strictThinking, legacyTrue: "on", legacyFalse: "off",
+                                        fallback: d.strictThinking)
         loopAdapter = try c.decodeIfPresent(String.self, forKey: .loopAdapter) ?? d.loopAdapter
+        loraDir = try c.decodeIfPresent(String.self, forKey: .loraDir) ?? d.loraDir
     }
 
     // Snapshot of the live settings, for archiving the model you are switching away from.
@@ -468,7 +504,8 @@ struct ModelProfile: Codable, Equatable {
                      activations: config.run.activations,
                      thinkingEndText: config.run.thinkingEndText,
                      strictThinking: config.run.strictThinking,
-                     loopAdapter: config.run.loopAdapter)
+                     loopAdapter: config.run.loopAdapter,
+                     loraDir: config.run.loraDir)
     }
 }
 
@@ -731,6 +768,7 @@ struct AppConfig: Codable, Equatable {
         run.thinkingEndText = profile.thinkingEndText
         run.strictThinking = profile.strictThinking
         run.loopAdapter = profile.loopAdapter
+        run.loraDir = profile.loraDir
         run.defaultReasoningEffort = profile.sampling.reasoningEffort
     }
 }
@@ -1017,15 +1055,6 @@ struct CatalogModel: Identifiable, Equatable {
                      supportedEfforts: ["none", "minimal", "medium", "high", "xhigh", "max"],
                      cardEffortNote: "Card: thinking by default at xhigh effort; medium for shorter answers; `low` is NOT supported (it behaves like xhigh). The card recommends min_p 0.0 in both modes; Bonsai 2 asks 0.05 in thinking mode.",
                      supportsRecurrentState: true),
-        CatalogModel(id: "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0", label: "Bonsai 2 27B (PQ2_0)",
-                     note: "for 24 GB Macs · 12 GB download · Smallest download",
-                     approxBytes: 12_000_000_000, memoryGB: 24, revision: "b072e1d3b35a0a630cece372c2127528e0994386",
-                     targetFile: "Ternary-Bonsai-2-27B-PQ2_0.gguf",
-                     sha256: "3907dc1658db1f78a9826bf8d5bcb8dc65db0d466388937af57f2294fae62ec1",
-                     cardMinP: 0.05,
-                     supportedEfforts: ["none", "minimal", "medium", "high", "xhigh", "max"],
-                     cardEffortNote: "Card: thinking by default at xhigh effort; medium for shorter answers; `low` is NOT supported (it behaves like xhigh). The card also recommends min_p 0.05 in thinking mode, which the sampling fields carry.",
-                     supportsRecurrentState: true),
         CatalogModel(id: "custom", label: "Custom…", note: "owner/repo[:variant]")
     ]
 }
@@ -1213,6 +1242,13 @@ final class ConfigStore {
             // --kv-format gains the nvfp4 choice — both back-filled by the tolerant decoder,
             // so this step only records that a ≥13 build has seen the config.
             cfg.run.schemaVersion = 13
+        }
+        if (cfg.run.schemaVersion ?? 1) < 14 {
+            // Engine 1.8.1: --ple-file-cache and --strict-thinking became mode strings and
+            // --gpu-share / --lora joined. The tolerant decoder maps the legacy booleans onto
+            // the modes and back-fills the new fields, so this step only records that a ≥14
+            // build has seen the config.
+            cfg.run.schemaVersion = 14
         }
     }
 

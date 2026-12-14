@@ -331,17 +331,14 @@ struct SliderNumberField: View {
                     if !editing { commit() }
                 }
         }
-        .help(helpText)
+        // No built-in .help here: a nested one shadows the call site's .help (the chart's
+        // helpText property is the caller-supplied pattern). Every field explains itself.
         .onAppear { draft = Self.text(value, digits: digits) }
         // Focused means the typing belongs to the user; otherwise the field follows the
         // model, since the slider writes it on every drag.
         .onChange(of: value) { _, new in
             if !focused { draft = Self.text(new, digits: digits) }
         }
-    }
-
-    var helpText: String {
-        "Drag or type a value; it snaps to \(step) and clamps to \(range.lowerBound)–\(range.upperBound)."
     }
 
     private var clampedBinding: Binding<Double> {

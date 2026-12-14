@@ -99,6 +99,25 @@ struct StringListEditor: View {
     }
 }
 
+// A label + segmented picker row (Model and Serve tabs). `options` pairs display text with the
+// value stored; the stored value equal to the engine's default emits no flag at launch.
+func pickerRow(_ title: String, _ selection: Binding<String>, options: [(String, String)]) -> some View {
+    HStack(spacing: 6) {
+        Text(title)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+        Picker(title, selection: selection) {
+            ForEach(options, id: \.1) { text, value in
+                Text(text).tag(value)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        Spacer()
+    }
+}
+
 struct SettingsSection<Content: View>: View {
     private let title: String
     private let content: Content

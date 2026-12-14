@@ -107,7 +107,11 @@ struct StockImport {
             // so stock's flag needs no mapping — accepted silently, not listed as skipped.
             case "--announce-served-name": break
             case "--ple-memory": out.run.pleMemory = value; changes.append("PLE memory → \(value)")
-            case "--ple-file-cache" where value == "true": out.run.pleFileCache = true; changes.append("PLE file cache on")
+            // Engine 1.8.1 made this a mode; stock's older boolean spellings map onto it.
+            case "--ple-file-cache" where value == "true" || value == "on":
+                out.run.pleFileCache = "on"; changes.append("PLE file cache on")
+            case "--ple-file-cache" where value == "auto":
+                out.run.pleFileCache = "auto"; changes.append("PLE file cache auto")
             case "--expert-memory": out.run.expertMemory = value; changes.append("expert memory → \(value)")
             case "--sparse-kv-memory": out.run.sparseKvMemory = value; changes.append("sparse-KV memory → \(value)")
             case "--no-webui" where value == "true": out.run.showWebUI = false; changes.append("built-in web chat off")
@@ -138,9 +142,12 @@ struct StockImport {
                 out.run.activations = value; changes.append("activations → \(value)")
             case "--thinking-end-text":
                 out.run.thinkingEndText = value; changes.append("thinking end text → \(value)")
-            // Schema-11 flags (engine 1.7.8), model-shape like the ones above.
-            case "--strict-thinking" where value == "true":
-                out.run.strictThinking = true; changes.append("finish thinking")
+            // Schema-11 flags (engine 1.7.8), model-shape like the ones above. Engine 1.8.1
+            // made the guard a mode; stock's older boolean spellings map onto it.
+            case "--strict-thinking" where value == "true" || value == "on":
+                out.run.strictThinking = "on"; changes.append("finish thinking")
+            case "--strict-thinking" where value == "auto":
+                out.run.strictThinking = "auto"; changes.append("finish thinking (auto)")
             case "--loop-adapter":
                 out.run.loopAdapter = value; changes.append("loop adapter → \(value)")
             case "--sampling-default":
@@ -161,6 +168,13 @@ struct StockImport {
             case "--queue-size": out.run.queueSize = value; changes.append("queue limit → \(value)")
             case "--max-concurrent-requests":
                 out.run.maxConcurrentRequests = value; changes.append("concurrency limit → \(value)")
+            // Stock persists Energy Mode as the preset's percent string ("75"/"50" —
+            // GpuShare.presets, stock Preferences.swift). The floor is protocol.py's
+            // LEAST_GPU_SHARE_PERCENT; anything else skips the way --port's bad values do.
+            case "--gpu-share":
+                if let s = Int(value), (50...100).contains(s) {
+                    out.run.gpuShare = s; changes.append("GPU share → \(s)")
+                } else { skipped.append("\(flag) \(value) - not a GPU share") }
             case "--disable-ane" where value == "true": out.run.disableANE = true; changes.append("Neural Engine off")
             case "--recalibrate-ane" where value == "true":
                 out.run.recalibrateANE = true; changes.append("recalibrate Neural Engine")
@@ -219,6 +233,7 @@ struct StockImport {
             || out.run.thinkingEndText != base.run.thinkingEndText
             || out.run.strictThinking != base.run.strictThinking
             || out.run.loopAdapter != base.run.loopAdapter
+            || out.run.loraDir != base.run.loraDir
             || out.sampling.reasoningEffort != base.sampling.reasoningEffort
         if !out.run.modelID.isEmpty, profileTouched {
             out.modelProfiles[out.run.modelID] = ModelProfile.snapshot(of: out)

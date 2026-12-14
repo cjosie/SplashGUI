@@ -415,6 +415,8 @@ final class SplashServer {
         if abs(config.decodeShare - 0.5) > 0.001 {
             args += ["--decode-share", String(format: "%.2f", config.decodeShare)]
         }
+        // 100 is the engine's default (no pauses), so the flag rides only below it.
+        if config.gpuShare != 100 { args += ["--gpu-share", String(config.gpuShare)] }
         if config.offline { args += ["--offline"] }
         if !config.thinkingTokenBudget.isEmpty {
             args += ["--thinking-token-budget", config.thinkingTokenBudget]
@@ -427,8 +429,8 @@ final class SplashServer {
             args += ["--announce-served-name"]
         }
         if !config.pleMemory.isEmpty { args += ["--ple-memory", config.pleMemory] }
-        // Off is the engine default, so only "on" ever rides argv.
-        if config.pleFileCache { args += ["--ple-file-cache", "on"] }
+        // "auto" is the engine's default since 1.8.1, so only an explicit off or on rides argv.
+        if config.pleFileCache != "auto" { args += ["--ple-file-cache", config.pleFileCache] }
         if !config.expertMemory.isEmpty { args += ["--expert-memory", config.expertMemory] }
         if !config.sparseKvMemory.isEmpty { args += ["--sparse-kv-memory", config.sparseKvMemory] }
         // Engine-wide network/cache flags surfaced by the Serve and Engine tabs. apiKey is deliberately
@@ -468,12 +470,17 @@ final class SplashServer {
             args += ["--thinking-end-text", config.thinkingEndText]
         }
         // Engine 1.7.8's two model-shape options. Each acts on one family fact; the launch path
-        // has already cleared them for a model whose family lacks the fact.
-        if config.strictThinking { args += ["--strict-thinking"] }
+        // has already cleared them for a model whose family lacks the fact. Since 1.8.1 the
+        // guard carries a mode: "off" is the engine default, so only auto/on ride, with the mode.
+        if config.strictThinking != "off" { args += ["--strict-thinking", config.strictThinking] }
         // Trimmed at the argv chokepoint like allowedHosts: a stray space in a pasted value
         // breaks the engine's Hub-repo parsing and fails the whole launch.
         let loop = config.loopAdapter.trimmingCharacters(in: .whitespaces)
         if !loop.isEmpty { args += ["--loop-adapter", loop] }
+        // A local PEFT adapter directory (launcher serve --lora, engine 1.8.1), trimmed the same
+        // way: the launcher's path parser takes it as-is, and a stray space would miss the folder.
+        let lora = config.loraDir.trimmingCharacters(in: .whitespaces)
+        if !lora.isEmpty { args += ["--lora", lora] }
         // --reasoning-effort (every request) and --default-reasoning-effort (requests that name
         // none) are mutually exclusive in the engine: the override wins and the default flag
         // stays home, so a serve never refuses to start over a settings combination.
@@ -503,15 +510,106 @@ final class SplashServer {
         if config.allowIdleSleep { args += ["--allow-idle-sleep"] }
         return args
     }
+
+    // LoRA from Hub: the engine's --lora takes a local folder only; a Hub spelling
+    // (OWNER/REPO[:FOLDER]) is fetched into the engine's Hub cache before launch and
+    // serve gets the resolved path. Detection mirrors the engine's own rules (the repo
+    // shape of serve_options.check_repo_id via models.py validate_repo_id, the folder
+    // safety of components.fetch); anything else — an existing path, a stray spelling —
+    // passes through untouched and the engine words any refusal at serve time.
+    static func loraIsHubRepo(_ value: String) -> Bool {
+        let t = value.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty, !FileManager.default.fileExists(atPath: t) else { return false }
+        let parts = t.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        // The repo shape is the engine's own: serve_options.check_repo_id's REPO_ID — first and
+        // last character alnum-or-underscore, middle A-Za-z0-9._-, repo name at most 96 — reached
+        // through models.py validate_repo_id. Its extra whole-value guards (no "--", no "..", no
+        // ".git" suffix) are deliberately NOT mirrored: a spelling that trips them is still
+        // Hub-shaped, and letting the fetch run surfaces the engine's precise refusal instead of
+        // a local-path one.
+        guard parts[0].range(of: "^[A-Za-z0-9_](?:[A-Za-z0-9._-]*[A-Za-z0-9_])?/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,94}[A-Za-z0-9_])?$",
+                             options: .regularExpression) != nil else { return false }
+        guard parts.count == 2 else { return true }
+        let folder = parts[1]
+        // Stricter than the engine's is_safe_path (part-level ".."): a substring check also
+        // rejects folders like "a..b" — the strict side is traversal-safe, and an HF folder
+        // named that is vanishingly rare.
+        return !folder.isEmpty && !folder.contains("..")
+            && folder.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty }
+    }
+
+    // The component command prints one JSON line per event on stdout; the last
+    // "component" carries the resolved folder, an "error" the engine's own wording.
+    static func lastComponentEvent(from output: String) -> [String: Any]? {
+        for line in output.split(separator: "\n").reversed() {
+            guard let data = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let event = obj["event"] as? String, event == "component" || event == "error"
+            else { continue }
+            return obj
+        }
+        return nil
+    }
+
+    // Fetch a Hub-spelling adapter into the engine's Hub cache and return its resolved
+    // local folder. Runs on the start task before launch; no timeout or cancellation of
+    // its own — the engine's HTTP layer bounds the download, and a cancelled start simply
+    // abandons the warmed cache. Offline mirrors serve's --offline: cache-only.
+    static func fetchLoraComponent(_ source: String, offline: Bool) throws -> String {
+        let modelsPy = EngineInstaller.currentLink.appendingPathComponent("install/models.py")
+        guard FileManager.default.fileExists(atPath: modelsPy.path) else {
+            throw ServerError.missingExecutable
+        }
+        let p = Process()
+        p.executableURL = EngineInstaller.pythonPath
+        p.arguments = ["-u", modelsPy.path, "component", "--kind", "lora", "--repo", source]
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONUNBUFFERED"] = "1"
+        if offline { env["HF_HUB_OFFLINE"] = "1" }
+        p.environment = env
+        let outPipe = Pipe(), errPipe = Pipe()
+        p.standardOutput = outPipe
+        p.standardError = errPipe
+        do { try p.run() } catch {
+            throw ServerError.loraFetchFailed("could not run the component fetch: \(error.localizedDescription)")
+        }
+        // Drain stderr concurrently: a download's progress fills it while stdout waits,
+        // and a sequential full read of one can deadlock on the other's buffer.
+        let group = DispatchGroup()
+        var errData = Data()
+        group.enter()
+        DispatchQueue.global().async {
+            defer { group.leave() }
+            errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        }
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        group.wait()   // the drain's write happens-before this return
+        let event = lastComponentEvent(from: String(data: outData, encoding: .utf8) ?? "")
+        if p.terminationStatus == 0, event?["event"] as? String == "component",
+           let path = event?["path"] as? String, !path.isEmpty {
+            return path
+        }
+        var message = event?["event"] as? String == "error" ? event?["message"] as? String : nil
+        if message == nil || message?.isEmpty == true {
+            let errLines = (String(data: errData, encoding: .utf8) ?? "")
+                .split(separator: "\n").map(String.init)
+            message = errLines.reversed().first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        }
+        throw ServerError.loraFetchFailed(message ?? "the component command exited \(p.terminationStatus)")
+    }
 }
 
 enum ServerError: LocalizedError {
     case missingExecutable
+    case loraFetchFailed(String)
 
     var errorDescription: String? {
         switch self {
         case .missingExecutable:
             return "Splash engine is not installed yet. Use the Engine tab to install it."
+        case .loraFetchFailed(let message):
+            return "Could not fetch the LoRA adapter: \(message)"
         }
     }
 }

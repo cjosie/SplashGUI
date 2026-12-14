@@ -28,7 +28,7 @@ func runTests() {
     check("old config decodes — typed values survived",
           cfg.run.maxContext == "100K" && cfg.sampling.temperature == 0.23,
           "\(cfg.run.maxContext) / \(cfg.sampling.temperature)")
-    check("schemaVersion migrated to 13", cfg.run.schemaVersion == 13, "\(cfg.run.schemaVersion ?? -1)")
+    check("schemaVersion migrated to 14", cfg.run.schemaVersion == 14, "\(cfg.run.schemaVersion ?? -1)")
     let brew = EngineInstaller.externalEngineVersion()
     check("schema 7 prefers a Homebrew engine when one is installed",
           brew == nil ? cfg.engineMode == .pinned : cfg.engineMode == .homebrew,
@@ -56,7 +56,7 @@ func runTests() {
     v7.run.thinkingTokenBudget = "16384"
     v7.run.verifyRowsAll = true
     ConfigStore.migrate(&v7)
-    check("v7 config migrates through to schema 13", v7.run.schemaVersion == 13, "\(v7.run.schemaVersion ?? -1)")
+    check("v7 config migrates through to schema 14", v7.run.schemaVersion == 14, "\(v7.run.schemaVersion ?? -1)")
     check("v8 seeds a profile with the current model's live knobs",
           v7.modelProfiles[A]?.pleMemory == "2G"
             && v7.modelProfiles[A]?.expertMemory == "16G"
@@ -90,7 +90,7 @@ func runTests() {
     v8.run.allowedHosts = ["host.docker.internal"]
     v8.run.apiKey = "s3cret"
     ConfigStore.migrate(&v8)
-    check("v8 config migrates through to schema 13", v8.run.schemaVersion == 13, "\(v8.run.schemaVersion ?? -1)")
+    check("v8 config migrates through to schema 14", v8.run.schemaVersion == 14, "\(v8.run.schemaVersion ?? -1)")
     check("v8→v9 preserves already-set additive fields", v8.run.allowedHosts == ["host.docker.internal"]
           && v8.run.apiKey == "s3cret", v8.run.allowedHosts.joined(separator: ","))
 
@@ -102,7 +102,7 @@ func runTests() {
     v9.run.reasoningEffortOverride = "high"
     v9.run.samplingDefaults = ["temperature=0.7"]
     ConfigStore.migrate(&v9)
-    check("v9 config migrates to schema 13", v9.run.schemaVersion == 13, "\(v9.run.schemaVersion ?? -1)")
+    check("v9 config migrates to schema 14", v9.run.schemaVersion == 14, "\(v9.run.schemaVersion ?? -1)")
     check("v9→v10 preserves already-set additive fields and defaults the rest",
           v9.run.reasoningEffortOverride == "high" && v9.run.samplingDefaults == ["temperature=0.7"]
             && v9.run.weights == "original" && v9.run.stateFormat == "fp32"
@@ -117,9 +117,9 @@ func runTests() {
     v10.run.modelID = A
     v10.run.weights = "auto"
     ConfigStore.migrate(&v10)
-    check("v10 config migrates to schema 13", v10.run.schemaVersion == 13, "\(v10.run.schemaVersion ?? -1)")
+    check("v10 config migrates to schema 14", v10.run.schemaVersion == 14, "\(v10.run.schemaVersion ?? -1)")
     check("v10→v11 preserves set fields and defaults the two new ones",
-          v10.run.weights == "auto" && v10.run.strictThinking == false
+          v10.run.weights == "auto" && v10.run.strictThinking == "off"
             && v10.run.loopAdapter.isEmpty, v10.run.loopAdapter)
 
     // B: switching to an untuned model starts it on its CARD — the thinking-mode set both cards
@@ -269,7 +269,7 @@ func runTests() {
           "\(reread.modelProfiles[B]?.sampling.temperature ?? -1)")
     check("typed temp 0.55 survives a save", reread.sampling.temperature == 0.55,
           "\(reread.sampling.temperature)")
-    check("schemaVersion stays 13", reread.run.schemaVersion == 13)
+    check("schemaVersion stays 14", reread.run.schemaVersion == 14)
     // startOnLaunch is absent from this v2 fixture — the tolerant decoder must default it
     // false, not throw the whole config back to factory (the Codable missing-key trap).
     check("startOnLaunch defaults false when the key is absent", reread.startOnLaunch == false)
@@ -385,10 +385,10 @@ func runTests() {
     // The 41st/42nd options (engine 1.7.8): finish-thinking and the loop adapter. Both are
     // model-shape; the launch path clears them for a model whose family lacks the fact.
     var s11 = RunConfig()
-    s11.strictThinking = true
+    s11.strictThinking = "on"
     s11.loopAdapter = "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2"
     let s11Args = SplashServer.buildArguments(for: s11)
-    check("strict thinking reaches the engine when on", s11Args.contains("--strict-thinking"),
+    check("strict thinking reaches the engine when on", flagValue(s11Args, "--strict-thinking") == "on",
           s11Args.joined(separator: " "))
     check("loop adapter reaches the engine",
           flagValue(s11Args, "--loop-adapter") == "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2",
@@ -412,18 +412,18 @@ func runTests() {
     if let p11d = preS11.data(using: .utf8),
        let p11 = try? JSONDecoder().decode(AppConfig.self, from: p11d) {
         check("schema-11 fields absent decode defaulted without losing the config",
-              p11.run.strictThinking == false && p11.run.loopAdapter.isEmpty
+              p11.run.strictThinking == "off" && p11.run.loopAdapter.isEmpty
                 && p11.run.port == 8123 && p11.run.modelID == "someone/Model:x")
     } else {
         check("schema-11 fields absent decode defaulted without losing the config", false, "decoder threw")
     }
     var s11cfg = AppConfig()
-    s11cfg.run.strictThinking = true
+    s11cfg.run.strictThinking = "on"
     s11cfg.run.loopAdapter = "o/r:f"
     if let s11e = try? JSONEncoder().encode(s11cfg),
        let s11back = try? JSONDecoder().decode(AppConfig.self, from: s11e) {
         check("schema-11 fields round-trip through a save",
-              s11back.run.strictThinking && s11back.run.loopAdapter == "o/r:f")
+              s11back.run.strictThinking == "on" && s11back.run.loopAdapter == "o/r:f")
     } else {
         check("schema-11 fields round-trip through a save", false, "encode/decode threw")
     }
@@ -461,20 +461,20 @@ func runTests() {
     // family lacks the fact (the saved config keeps them).
     var clr = RunConfig()
     clr.modelID = "unsloth/flint-GGUF:UD-Q4_K_XL"
-    clr.strictThinking = true
+    clr.strictThinking = "on"
     clr.loopAdapter = "o/r:f"
     clr.clearingUnsupportedMemoryKnobs(forModelID: clr.modelID)
     check("launch clear drops the schema-11 fields for a family that lacks the fact",
-          clr.strictThinking == false && clr.loopAdapter.isEmpty,
+          clr.strictThinking == "off" && clr.loopAdapter.isEmpty,
           "\(clr.strictThinking) \(clr.loopAdapter)")
     // Schema 13 (engine 1.8.0): --ple-file-cache rides the profile behind the ple_table gate,
     // and --kv-format gains nvfp4 for Qwen4-35B-A3B alone (the engine's families report carries
     // it as kv_formats since 1.8.0; curated on the rows, drift-guarded when the engine reports).
     var s13 = RunConfig()
-    s13.pleFileCache = true
+    s13.pleFileCache = "on"
     s13.kvFormat = "nvfp4"
     let s13Args = SplashServer.buildArguments(for: s13)
-    check("PLE file cache reaches the engine when on", s13Args.contains("--ple-file-cache"),
+    check("PLE file cache reaches the engine when on", flagValue(s13Args, "--ple-file-cache") == "on",
           s13Args.joined(separator: " "))
     check("kv-format nvfp4 reaches the engine", flagValue(s13Args, "--kv-format") == "nvfp4",
           s13Args.joined(separator: " "))
@@ -485,18 +485,139 @@ func runTests() {
     if let p13d = preS13.data(using: .utf8),
        let p13 = try? JSONDecoder().decode(AppConfig.self, from: p13d) {
         check("schema-13 fields absent decode defaulted without losing the config",
-              p13.run.pleFileCache == false && p13.run.port == 8124)
+              p13.run.pleFileCache == "auto" && p13.run.port == 8124)
     } else {
         check("schema-13 fields absent decode defaulted without losing the config", false, "decoder threw")
     }
     var s13cfg = AppConfig()
-    s13cfg.run.pleFileCache = true
+    s13cfg.run.pleFileCache = "on"
     if let s13e = try? JSONEncoder().encode(s13cfg),
        let s13back = try? JSONDecoder().decode(AppConfig.self, from: s13e) {
-        check("schema-13 fields round-trip through a save", s13back.run.pleFileCache)
+        check("schema-13 fields round-trip through a save", s13back.run.pleFileCache == "on")
     } else {
         check("schema-13 fields round-trip through a save", false, "encode/decode threw")
     }
+    // Schema 14 (engine 1.8.1): the two booleans became mode strings, --gpu-share and the LoRA
+    // adapter directory joined. The legacy JSON booleans must map onto the modes (an untouched
+    // false meant the engine's default: ple off→auto since 1.8.1, strict stayed off), and the
+    // new fields back-fill.
+    let legacyBools = #"{"run":{"port":8125,"modelID":"someone/Model:x","pleFileCache":false,"strictThinking":true}}"#
+    if let lbData = legacyBools.data(using: .utf8),
+       let lb = try? JSONDecoder().decode(AppConfig.self, from: lbData) {
+        check("legacy boolean modes decode onto the engine-1.8.1 defaults without losing the config",
+              lb.run.pleFileCache == "auto" && lb.run.strictThinking == "on"
+                && lb.run.port == 8125 && lb.run.modelID == "someone/Model:x")
+    } else {
+        check("legacy boolean modes decode onto the engine-1.8.1 defaults without losing the config", false, "decoder threw")
+    }
+    let legacyProfile = #"{"modelProfiles":{"someone/Model:x":{"pleFileCache":true,"strictThinking":false}}}"#
+    if let lpData = legacyProfile.data(using: .utf8),
+       let lp = try? JSONDecoder().decode(AppConfig.self, from: lpData),
+       let prof = lp.modelProfiles["someone/Model:x"] {
+        check("a legacy profile's booleans decode onto the modes too",
+              prof.pleFileCache == "on" && prof.strictThinking == "off")
+    } else {
+        check("a legacy profile's booleans decode onto the modes too", false, "decoder threw")
+    }
+    let legacyNulls = #"{"run":{"port":8126,"modelID":"someone/Model:x","pleFileCache":null,"strictThinking":5}}"#
+    if let lnData = legacyNulls.data(using: .utf8),
+       let ln = try? JSONDecoder().decode(AppConfig.self, from: lnData) {
+        check("null/wrong-type mode keys fall back to the defaults without losing the config",
+              ln.run.pleFileCache == "auto" && ln.run.strictThinking == "off"
+                && ln.run.port == 8126 && ln.run.modelID == "someone/Model:x")
+    } else {
+        check("null/wrong-type mode keys fall back to the defaults without losing the config",
+              false, "decoder threw")
+    }
+    let s14Defaults = SplashServer.buildArguments(for: RunConfig())
+    check("schema-14 flags stay off the command line at their defaults",
+          !s14Defaults.contains("--ple-file-cache") && !s14Defaults.contains("--gpu-share")
+            && !s14Defaults.contains("--lora"), s14Defaults.joined(separator: " "))
+    var s14 = RunConfig()
+    s14.pleFileCache = "off"
+    s14.strictThinking = "auto"
+    s14.gpuShare = 80
+    s14.loraDir = "  /tmp/adapters/qwen-lora  "
+    let s14Args = SplashServer.buildArguments(for: s14)
+    check("an explicit PLE mode rides with its value", flagValue(s14Args, "--ple-file-cache") == "off",
+          s14Args.joined(separator: " "))
+    check("strict thinking's auto mode rides", flagValue(s14Args, "--strict-thinking") == "auto",
+          s14Args.joined(separator: " "))
+    check("gpu share rides below the default", flagValue(s14Args, "--gpu-share") == "80",
+          s14Args.joined(separator: " "))
+    check("the LoRA directory rides trimmed, like the loop adapter",
+          flagValue(s14Args, "--lora") == "/tmp/adapters/qwen-lora", s14Args.joined(separator: " "))
+    var wsLora = RunConfig()
+    wsLora.loraDir = "   "
+    check("a whitespace-only LoRA directory emits no flag",
+          !SplashServer.buildArguments(for: wsLora).contains("--lora"))
+    var s14cfg = AppConfig()
+    s14cfg.run.pleFileCache = "on"
+    s14cfg.run.strictThinking = "auto"
+    s14cfg.run.gpuShare = 75
+    s14cfg.run.loraDir = "/tmp/adapters/qwen-lora"
+    if let s14e = try? JSONEncoder().encode(s14cfg),
+       let s14back = try? JSONDecoder().decode(AppConfig.self, from: s14e) {
+        check("schema-14 fields round-trip through a save",
+              s14back.run.pleFileCache == "on" && s14back.run.strictThinking == "auto"
+                && s14back.run.gpuShare == 75 && s14back.run.loraDir == "/tmp/adapters/qwen-lora")
+    } else {
+        check("schema-14 fields round-trip through a save", false, "encode/decode threw")
+    }
+    // v13→v14: the decoder maps the legacy booleans and back-fills the new fields, so the step
+    // rewrites nothing already set.
+    var v13 = AppConfig()
+    v13.run.schemaVersion = 13
+    v13.run.modelID = A
+    v13.run.pleFileCache = "on"
+    v13.run.gpuShare = 90
+    ConfigStore.migrate(&v13)
+    check("v13 config migrates to schema 14 with its values untouched",
+          v13.run.schemaVersion == 14 && v13.run.pleFileCache == "on" && v13.run.gpuShare == 90,
+          "\(v13.run.schemaVersion ?? -1)")
+    // LoRA from Hub: AppModel fetches a repo spelling into the engine's cache before launch
+    // and serve gets the resolved folder; buildArguments itself passes whatever loraDir holds.
+    check("a Hub repo spelling is detected for the pre-launch fetch",
+          SplashServer.loraIsHubRepo("sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2")
+            && SplashServer.loraIsHubRepo("owner/repo")
+            && SplashServer.loraIsHubRepo("_owner/repo")
+            && !SplashServer.loraIsHubRepo("/Models/my-adapter")
+            && !SplashServer.loraIsHubRepo("~/my-adapter")
+            && !SplashServer.loraIsHubRepo("my-adapter")
+            && !SplashServer.loraIsHubRepo("owner/repo:a..b")
+            && !SplashServer.loraIsHubRepo("owner/repo:")
+            && !SplashServer.loraIsHubRepo("owner/repo.")
+            && !SplashServer.loraIsHubRepo("bad repo")
+            && !SplashServer.loraIsHubRepo(""),
+          "detection table")
+    // The fileExists branch needs a string that BOTH matches the repo regex and exists — an
+    // absolute path fails the regex regardless, so stage a nested relative fixture under the
+    // harness cwd (run.sh cd's to scripts/profile-test/).
+    let loraFixtureRoot = "splashgui-lora-pin-\(UUID().uuidString)"
+    if (try? FileManager.default.createDirectory(
+            atPath: FileManager.default.currentDirectoryPath + "/" + loraFixtureRoot + "/inner",
+            withIntermediateDirectories: true)) != nil {
+        check("an existing local path stays local — the fileExists branch on a regex-matched spelling",
+              !SplashServer.loraIsHubRepo(loraFixtureRoot + "/inner"))
+        try? FileManager.default.removeItem(
+            atPath: FileManager.default.currentDirectoryPath + "/" + loraFixtureRoot)
+    } else {
+        skip("existing local path stays local (fileExists branch)",
+             "could not stage the cwd-relative fixture")
+    }
+    let compOut = #"{"event": "progress", "pct": 50}"# + "\n"
+        + #"{"event": "component", "kind": "lora", "repo": "owner/repo", "path": "/cache/snap/folder"}"#
+    check("the component event's path is parsed out of the fetch output",
+          SplashServer.lastComponentEvent(from: compOut)?["path"] as? String == "/cache/snap/folder")
+    check("an error event's message is the failure wording",
+          SplashServer.lastComponentEvent(from: #"{"event": "error", "message": "cannot fetch owner/repo"}"#)?["message"] as? String
+            == "cannot fetch owner/repo")
+    check("output without a component or error event yields none",
+          SplashServer.lastComponentEvent(from: "plain text\n") == nil)
+    var hubLora = RunConfig()
+    hubLora.loraDir = "owner/repo:folder"
+    check("a repo spelling rides --lora as typed until the fetch replaces it",
+          flagValue(SplashServer.buildArguments(for: hubLora), "--lora") == "owner/repo:folder")
     let nvfp4Rows = CatalogModel.catalog.filter { $0.supportsNvfp4 }.map(\.id)
     check("only the Qwen4-35B-A3B rows claim nvfp4",
           Set(nvfp4Rows) == ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", "mlx-community/Qwen4-35B-A3B-4bit"],
@@ -797,8 +918,9 @@ func runTests() {
     pcfg.run.cachedStates = "exact"
     pcfg.run.activations = "bf16"
     pcfg.run.thinkingEndText = "answer now</think>"
-    pcfg.run.strictThinking = true
+    pcfg.run.strictThinking = "on"
     pcfg.run.loopAdapter = "o/r:f"
+    pcfg.run.loraDir = "/tmp/adapters/x-lora"
     pcfg.modelProfiles[A] = ModelProfile.snapshot(of: pcfg)
     var pleft = pcfg
     pleft.run.weights = "original"
@@ -806,15 +928,17 @@ func runTests() {
     pleft.run.cachedStates = "int8"
     pleft.run.activations = ""
     pleft.run.thinkingEndText = ""
-    pleft.run.strictThinking = false
+    pleft.run.strictThinking = "off"
     pleft.run.loopAdapter = ""
+    pleft.run.loraDir = ""
     if let psnap = pcfg.modelProfiles[A] {
         pleft.apply(profile: psnap)
         check("the model-shape fields ride the profile",
               pleft.run.weights == "auto" && pleft.run.stateFormat == "bf16"
                 && pleft.run.cachedStates == "exact" && pleft.run.activations == "bf16"
                 && pleft.run.thinkingEndText == "answer now</think>"
-                && pleft.run.strictThinking && pleft.run.loopAdapter == "o/r:f")
+                && pleft.run.strictThinking == "on" && pleft.run.loopAdapter == "o/r:f"
+                && pleft.run.loraDir == "/tmp/adapters/x-lora")
     } else {
         check("the model-shape fields ride the profile", false, "snapshot missing")
     }
@@ -824,7 +948,7 @@ func runTests() {
         check("legacy profile without the schema-10/11 fields decodes defaulted",
               lp.weights == "original" && lp.stateFormat == "fp32" && lp.cachedStates == "int8"
                 && lp.activations.isEmpty && lp.thinkingEndText.isEmpty
-                && lp.strictThinking == false && lp.loopAdapter.isEmpty
+                && lp.strictThinking == "off" && lp.loopAdapter.isEmpty
                 && lp.sampling.temperature == 0.5)
     } else {
         check("legacy profile without the schema-10/11 fields decodes defaulted", false, "decoder threw")
@@ -892,7 +1016,7 @@ func runTests() {
             check("all-auto schema 5 migrates to Auto on", migrated.run.auto == true)
             check("all-auto migration leaves KV at auto",
                   migrated.run.kvFormat == "auto", migrated.run.kvFormat)
-            check("all-auto migration lands on schema 13", migrated.run.schemaVersion == 13)
+            check("all-auto migration lands on schema 14", migrated.run.schemaVersion == 14)
         } else {
             check("all-auto schema 5 migrates to Auto on", false, "fixture write failed")
         }
@@ -1190,8 +1314,8 @@ func runTests() {
           !extOlder.external && extOlder.ensure == true)
     let future = EnginePin(version: "9.9.9", sha256: String(repeating: "c", count: 64),
                            url: "https://github.com/incoai/splash/releases/download/9.9.9/splash-9.9.9-arm64-macos26.tar.gz")
-    let equalPin = EnginePin(version: "1.8.0", sha256: String(repeating: "d", count: 64),
-                             url: "https://github.com/incoai/splash/releases/download/1.8.0/splash-1.8.0-arm64-macos26.tar.gz")
+    let equalPin = EnginePin(version: "1.8.1", sha256: String(repeating: "d", count: 64),
+                             url: "https://github.com/incoai/splash/releases/download/1.8.1/splash-1.8.1-arm64-macos26.tar.gz")
     let extLatestKeep = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
                                             installedVersion: "1.6.0", checkUpdate: false,
                                             latest: stale, pinnedVersion: PIN, externalVersion: "1.6.0")
@@ -1199,8 +1323,8 @@ func runTests() {
           !extLatestKeep.external && extLatestKeep.ensure == false && extLatestKeep.override == nil,
           "\(extLatestKeep)")
     let latestEqual = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
-                                          installedVersion: "1.8.0", checkUpdate: false,
-                                          latest: equalPin, pinnedVersion: PIN, externalVersion: "1.8.0")
+                                          installedVersion: "1.8.1", checkUpdate: false,
+                                          latest: equalPin, pinnedVersion: PIN, externalVersion: "1.8.1")
     check("latest with the resolver answer equal to what is installed keeps it — no duplicate download",
           !latestEqual.external && latestEqual.ensure == false && latestEqual.override == nil,
           "\(latestEqual)")
@@ -1847,7 +1971,7 @@ func checkStockImport() {
           c.run.requestTimeout == "5m" && c.run.weights == "auto" && c.run.stateFormat == "bf16"
             && c.run.cachedStates == "exact" && c.run.activations == "bf16"
             && c.run.thinkingEndText == "answer now</think>"
-            && c.run.strictThinking && c.run.loopAdapter == "o/r:f"
+            && c.run.strictThinking == "on" && c.run.loopAdapter == "o/r:f"
             && c.run.samplingDefaults == ["temperature=0.7", "top_k=40"]
             && c.run.reasoningEffortOverride == "minimal"
             && c.run.chatTemplateFile == "/tmp/tpl.jinja" && c.run.maxRequestSize == "256M"
@@ -1866,7 +1990,7 @@ func checkStockImport() {
             && c.modelProfiles[stock.model]?.sampling.reasoningEffort == "high"
             && c.modelProfiles[stock.model]?.weights == "auto"
             && c.modelProfiles[stock.model]?.thinkingEndText == "answer now</think>"
-            && c.modelProfiles[stock.model]?.strictThinking == true
+            && c.modelProfiles[stock.model]?.strictThinking == "on"
             && c.modelProfiles[stock.model]?.loopAdapter == "o/r:f")
 
     // Absent flags are the stock app's UNSET, whose engine defaults differ from this app's —
@@ -1929,8 +2053,49 @@ func checkStockImport() {
     fileCacheOnly.launchOptions = ["--ple-file-cache": "true"]
     let fcr = StockImport.apply(fileCacheOnly, to: base)
     check("a lone --ple-file-cache snapshots the profile and leaves Auto on",
-          fcr.config.modelProfiles[A]?.pleFileCache == true && fcr.config.run.auto == true,
+          fcr.config.modelProfiles[A]?.pleFileCache == "on" && fcr.config.run.auto == true,
           "profile pleFileCache=\(String(describing: fcr.config.modelProfiles[A]?.pleFileCache)) auto=\(fcr.config.run.auto)")
+
+    // Engine 1.8.1's new spellings: strict-thinking's auto MODE, ple-file-cache's "on" spelling,
+    // and the GPU-share knob (global, validated against protocol.py's 50–100 floor — a bad value
+    // skips the way --port's does). The two mode flags ride the imported model's profile.
+    var strictAuto = StockSplashConfig()
+    strictAuto.model = A
+    strictAuto.launchOptions = ["--strict-thinking": "auto"]
+    let sar = StockImport.apply(strictAuto, to: base)
+    check("stock's --strict-thinking auto mode reaches the model's profile",
+          sar.config.run.strictThinking == "auto"
+            && sar.config.modelProfiles[A]?.strictThinking == "auto"
+            && sar.config.run.auto == true,
+          "profile strictThinking=\(String(describing: sar.config.modelProfiles[A]?.strictThinking))")
+
+    var cacheOn = StockSplashConfig()
+    cacheOn.model = A
+    cacheOn.launchOptions = ["--ple-file-cache": "on"]
+    let cor = StockImport.apply(cacheOn, to: base)
+    check("stock's --ple-file-cache on reaches the model's profile",
+          cor.config.run.pleFileCache == "on"
+            && cor.config.modelProfiles[A]?.pleFileCache == "on"
+            && cor.config.run.auto == true,
+          "profile pleFileCache=\(String(describing: cor.config.modelProfiles[A]?.pleFileCache))")
+
+    var gpuOk = StockSplashConfig()
+    gpuOk.model = A
+    gpuOk.launchOptions = ["--gpu-share": "75"]
+    let gok = StockImport.apply(gpuOk, to: base)
+    check("a valid --gpu-share lands and is reported",
+          gok.config.run.gpuShare == 75
+            && gok.changes.contains { $0.contains("GPU share → 75") },
+          gok.changes.joined(separator: " | "))
+
+    var gpuBad = StockSplashConfig()
+    gpuBad.model = A
+    gpuBad.launchOptions = ["--gpu-share": "120"]
+    let gbr = StockImport.apply(gpuBad, to: base)
+    check("an out-of-range --gpu-share keeps the default and reports the skip",
+          gbr.config.run.gpuShare == 100
+            && gbr.skipped.contains("--gpu-share 120 - not a GPU share"),
+          gbr.skipped.joined(separator: " | "))
 
     // read() finds nothing in a defaults suite that never held the app's keys.
     let fresh = UserDefaults(suiteName: "SplashGUI-stockimport-test-\(UUID().uuidString)")!
@@ -2850,7 +3015,7 @@ func checkX1Wave2() {
         check("M10 keyless config decodes with schemaVersion nil",
               cfg.run.schemaVersion == nil, "\(cfg.run.schemaVersion ?? -1)")
         ConfigStore.migrate(&cfg)
-        check("M10 keyless config migrates 1→13", cfg.run.schemaVersion == 13,
+        check("M10 keyless config migrates 1→14", cfg.run.schemaVersion == 14,
               "\(cfg.run.schemaVersion ?? -1)")
         check("M10 v2 ran: the int8 KV pick no longer survives", cfg.run.kvFormat != "int8",
               cfg.run.kvFormat)
@@ -2873,33 +3038,33 @@ func checkX1Wave2() {
     ]]),
        var cfg5 = try? JSONDecoder().decode(AppConfig.self, from: d5) {
         ConfigStore.migrate(&cfg5)
-        check("M10 schema 5 migrates to Auto on and schema 13",
+        check("M10 schema 5 migrates to Auto on and schema 14",
               cfg5.run.auto == true && cfg5.run.kvFormat == "auto"
-                && cfg5.run.schemaVersion == 13,
+                && cfg5.run.schemaVersion == 14,
               "auto=\(cfg5.run.auto) kv=\(cfg5.run.kvFormat) v=\(cfg5.run.schemaVersion ?? -1)")
     } else {
         check("M10 schema 5 fixture decodes", false, "encode/decode threw")
     }
-    // Key present at 11 → migrates through 12 (taskbar) to 13 (engine 1.8.0), values untouched.
+    // Key present at 11 → migrates through 12 (taskbar), 13 (engine 1.8.0) and 14 (engine 1.8.1), values untouched.
     if let d11 = try? JSONSerialization.data(withJSONObject: ["run": [
         "schemaVersion": 11, "modelID": "someone/Model:x",
         "maxContext": "64K", "kvFormat": "bf16", "maxCacheDisk": "10G",
     ]]),
        var cfg11 = try? JSONDecoder().decode(AppConfig.self, from: d11) {
         ConfigStore.migrate(&cfg11)
-        check("M10 schema 11 config migrates to 13 untouched",
-              cfg11.run.schemaVersion == 13 && cfg11.run.kvFormat == "bf16"
+        check("M10 schema 11 config migrates to 14 untouched",
+              cfg11.run.schemaVersion == 14 && cfg11.run.kvFormat == "bf16"
                 && cfg11.run.maxCacheDisk == "10G" && cfg11.run.auto == true
                 && cfg11.modelProfiles.isEmpty,
               "v=\(cfg11.run.schemaVersion ?? -1) kv=\(cfg11.run.kvFormat)")
     } else {
         check("M10 schema 11 fixture decodes", false, "encode/decode threw")
     }
-    // A freshly constructed config (nil) migrates 1→13, so the first save writes 13.
+    // A freshly constructed config (nil) migrates 1→14, so the first save writes 14.
     var fresh = AppConfig()
     check("M10 a fresh config starts keyless", fresh.run.schemaVersion == nil)
     ConfigStore.migrate(&fresh)
-    check("M10 a fresh config migrates 1→13", fresh.run.schemaVersion == 13,
+    check("M10 a fresh config migrates 1→14", fresh.run.schemaVersion == 14,
           "\(fresh.run.schemaVersion ?? -1)")
 
     // L11: a save failure sets lastSaveError; a good save clears it.

@@ -1078,12 +1078,41 @@ final class AppModel: ObservableObject {
                     self.server.note("- session logging: no free internal port near \(self.config.run.port); serving directly")
                 }
                 guard startStillValid(gen) else { return }
+                // LoRA from Hub (engine 1.8.1): --lora takes a local folder only; a repo
+                // spelling is fetched into the Hub cache first and serve gets the resolved
+                // path. The config keeps the spelling — every start re-resolves, a cache hit
+                // when nothing moved. The note rides AFTER launch: launch() resets the ring
+                // and truncates server.log, and the engine itself never mentions adapters.
+                var loraNote = ""
+                if SplashServer.loraIsHubRepo(run.loraDir) {
+                    let spelling = run.loraDir.trimmingCharacters(in: .whitespaces)
+                    let offlineFlag = self.config.run.offline
+                    do {
+                        // The fetch is a blocking Process (a fresh download runs for minutes):
+                        // off the main actor, the status poll's pattern — the awaits keep the
+                        // UI live and Stop pressable; a cancelled start still abandons the
+                        // warmed cache (session-17 ruling).
+                        run.loraDir = try await Task.detached(priority: .utility) {
+                            try SplashServer.fetchLoraComponent(spelling, offline: offlineFlag)
+                        }.value
+                        loraNote = "- LoRA adapter \(spelling) fetched from the Hub and assembled into the served model"
+                    } catch {
+                        guard startStillValid(gen) else { return }
+                        self.startBlocked((error as? LocalizedError)?.errorDescription
+                            ?? "LoRA fetch failed: \(error)")
+                        return
+                    }
+                    guard startStillValid(gen) else { return }
+                } else if !run.loraDir.trimmingCharacters(in: .whitespaces).isEmpty {
+                    loraNote = "- LoRA adapter \(run.loraDir.trimmingCharacters(in: .whitespaces)) assembled into the served model"
+                }
                 try self.server.launch(config: run,
                                        revision: self.catalogEntry?.revision,
                                        local: local.map {
                                            SplashServer.LocalLaunch(modelDir: $0.path, mmproj: $0.mmproj)
                                        },
                                        allowedHosts: lanHosts)
+                if !loraNote.isEmpty { self.server.note(loraNote) }
                 if plan.front, let internalPort = plan.enginePort {
                     let px = try SessionProxy(
                         publicPort: self.config.run.port, internalPort: internalPort,
