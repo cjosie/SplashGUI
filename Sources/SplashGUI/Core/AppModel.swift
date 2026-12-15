@@ -104,6 +104,11 @@ final class AppModel: ObservableObject {
     // upgrade`/`uninstall` can change it while the app runs, and the picker should follow.
     var homebrewEngineVersion: String? { EngineInstaller.externalEngineVersion() }
     private var engineCancels: Set<AnyCancellable> = []
+    // Update-flow watcher state (session 20): the previous step lets the watcher tell an
+    // install failure from a check failure; the HUD is created lazily and gated off under
+    // SPLASHGUI_TEST like every other destructive-at-init path.
+    private var prevUpdateStep: AppUpdater.Step = .idle
+    private var updateHUD: UpdateHUDController?
     // Depth of the 27B arch every catalog model shares; used only to scale the load-progress bar.
     private static let modelLayerCount = 66.0
     private var weightsSizeModelID: String?
@@ -512,10 +517,10 @@ final class AppModel: ObservableObject {
             Task { @MainActor in self?.engineResolvedVersion = v }
         }.store(in: &engineCancels)
         appUpdater.$step.receive(on: RunLoop.main).sink { [weak self] v in
-            Task { @MainActor in self?.appUpdateStep = v }
+            Task { @MainActor in self?.appUpdateStep = v; self?.handleUpdateStep(v) }
         }.store(in: &engineCancels)
         appUpdater.$progress.receive(on: RunLoop.main).sink { [weak self] v in
-            Task { @MainActor in self?.appUpdateProgress = v }
+            Task { @MainActor in self?.appUpdateProgress = v; self?.updateHUD?.setProgress(v) }
         }.store(in: &engineCancels)
         // Quiet launch-time update check, same posture as the engine's .latest mode: a failure
         // returns to idle silently. Gated off under SPLASHGUI_TEST (no network from the harness).
@@ -533,6 +538,40 @@ final class AppModel: ObservableObject {
         guard force || weightsSizeModelID != id else { return }
         if force { MachineInfo.invalidateModelSize(id) }
         weightsSizeModelID = id
+    }
+
+    // Global update-flow watcher (owner backlog, session 20): progress visibility, the restart
+    // prompt, and the install-failure alert must not depend on the ⚙, pane being open — the
+    // menu-bar path used to download invisibly and never ask to restart. One observer drives
+    // the HUD panel, the restart prompt, and the failure alert from every entry point.
+    private func handleUpdateStep(_ step: AppUpdater.Step) {
+        let prev = prevUpdateStep
+        prevUpdateStep = step
+        switch step {
+        case .downloading, .verifying, .staging, .installing:
+            if ProcessInfo.processInfo.environment["SPLASHGUI_TEST"] == nil {
+                let hud = updateHUD ?? UpdateHUDController()
+                updateHUD = hud
+                hud.show(step: step, progress: appUpdateProgress)
+            }
+        case .installedRestart:
+            updateHUD?.hide()
+            promptRestart()
+        case .failed(let message):
+            updateHUD?.hide()
+            // A check failure already pops its own alert (presentUpdateCheckResult); only an
+            // INSTALL failure needs one here — the menu-bar path has no other surface, and
+            // the ⚙, pane's inline red text is easy to miss behind the modal flow.
+            if prev == .downloading || prev == .verifying || prev == .staging || prev == .installing {
+                let alert = NSAlert()
+                alert.messageText = "Update failed"
+                alert.informativeText = message
+                alert.addButton(withTitle: "OK")
+                alert.runModal()
+            }
+        default:
+            updateHUD?.hide()
+        }
     }
 
     private func failureHint() -> String {

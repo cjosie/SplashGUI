@@ -21,9 +21,8 @@ struct AppSettingsView: View {
         // the window, and the engine-source blurbs are meant to wrap anyway.
         .frame(width: 560)
         .background(WindowLevelSetter())
-        .onChange(of: model.appUpdateStep) { _, newValue in
-            if case .installedRestart = newValue { promptRestart() }
-        }
+        // The restart prompt lives in AppModel's global step watcher (session 20): it must fire
+        // even when this pane is closed — the menu-bar update path never opened it.
     }
 
     // MARK: Updates — app update row over the engine source (one card, owner)
@@ -99,24 +98,8 @@ struct AppSettingsView: View {
         }
     }
 
-    private func promptRestart() {
-        let alert = NSAlert()
-        alert.messageText = "Restart SplashGUI to finish the update?"
-        alert.informativeText = "The new version is installed. Restarting stops the server and reloads the model; in-flight requests are lost. Choose Later to restart the app yourself."
-        alert.addButton(withTitle: "Restart now")
-        alert.addButton(withTitle: "Later")
-        if alert.runModal() == .alertFirstButtonReturn { restartApp() }
-    }
-
-    private func restartApp() {
-        // Terminate FIRST: willTerminate's config flush must land before the new instance
-        // loads config.json — opening first let the new process read the pre-flush file.
-        // terminate(nil) only starts termination; the queued launch still runs as this
-        // process exits.
-        NSApp.terminate(nil)
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL,
-                                           configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
-    }
+    // promptRestart()/restartApp() live in Core/UpdateFlow.swift — the global step watcher
+    // calls them from any entry point; the pane's "Restart now" button calls restartApp().
 
     @ViewBuilder
     private var engineSourceControls: some View {
@@ -153,7 +136,7 @@ struct AppSettingsView: View {
                 // session 10: a releases-page link and the .dmg's sha were fed in). The URL
                 // hint mirrors the asset list so the right row gets right-clicked → Copy
                 // link address; the sha hint points at the .tar.gz sidecar, not the .dmg.
-                LabeledField("Engine version", $model.config.engineVersionOverride, width: 150, prompt: "e.g. 1.8.1")
+                LabeledField("Engine version", $model.config.engineVersionOverride, width: 150, prompt: "e.g. 1.8.2")
                 // URL + SHA fill the row to the card's right edge (owner) — same padding as the
                 // labels get on the left.
                 LabeledField("Engine URL", $model.config.engineURLOverride, prompt: "splash-…-arm64-macos26.tar.gz download link")

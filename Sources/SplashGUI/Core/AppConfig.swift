@@ -1109,7 +1109,13 @@ final class ConfigStore {
                 .appendingPathComponent("config.json.corrupt-\(Self.corruptStamp())")
             do {
                 try FileManager.default.moveItem(at: fileURL, to: corruptURL)
-                lastLoadError = "config.json could not be decoded; moved aside as \(corruptURL.lastPathComponent)"
+                // Guided recovery (owner, session 20): the old message named the file but not
+                // the fix — the kept-old-copy user who hits this had no idea the restore is one
+                // mv away. The banner wraps, so the full recipe fits.
+                lastLoadError = "config.json could not be decoded; moved aside as \(corruptURL.lastPathComponent). "
+                    + "This session runs on default settings. To recover: quit all SplashGUI copies, then in "
+                    + "~/Library/Application Support/SplashGUI/ run mv \(corruptURL.lastPathComponent) config.json "
+                    + "and open the newest SplashGUI."
             } catch {
                 // The quarantine failed: report that honestly and block saving for the session,
                 // or the next debounced save would overwrite the only copy — the exact bug the

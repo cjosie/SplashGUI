@@ -1314,8 +1314,8 @@ func runTests() {
           !extOlder.external && extOlder.ensure == true)
     let future = EnginePin(version: "9.9.9", sha256: String(repeating: "c", count: 64),
                            url: "https://github.com/incoai/splash/releases/download/9.9.9/splash-9.9.9-arm64-macos26.tar.gz")
-    let equalPin = EnginePin(version: "1.8.1", sha256: String(repeating: "d", count: 64),
-                             url: "https://github.com/incoai/splash/releases/download/1.8.1/splash-1.8.1-arm64-macos26.tar.gz")
+    let equalPin = EnginePin(version: "1.8.2", sha256: String(repeating: "d", count: 64),
+                             url: "https://github.com/incoai/splash/releases/download/1.8.2/splash-1.8.2-arm64-macos26.tar.gz")
     let extLatestKeep = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
                                             installedVersion: "1.6.0", checkUpdate: false,
                                             latest: stale, pinnedVersion: PIN, externalVersion: "1.6.0")
@@ -1323,8 +1323,8 @@ func runTests() {
           !extLatestKeep.external && extLatestKeep.ensure == false && extLatestKeep.override == nil,
           "\(extLatestKeep)")
     let latestEqual = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
-                                          installedVersion: "1.8.1", checkUpdate: false,
-                                          latest: equalPin, pinnedVersion: PIN, externalVersion: "1.8.1")
+                                          installedVersion: "1.8.2", checkUpdate: false,
+                                          latest: equalPin, pinnedVersion: PIN, externalVersion: "1.8.2")
     check("latest with the resolver answer equal to what is installed keeps it — no duplicate download",
           !latestEqual.external && latestEqual.ensure == false && latestEqual.override == nil,
           "\(latestEqual)")
