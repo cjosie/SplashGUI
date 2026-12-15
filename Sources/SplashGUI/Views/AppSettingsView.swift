@@ -38,19 +38,12 @@ struct AppSettingsView: View {
                         presentUpdateCheckResult(model.appUpdater.step, model: model)
                     }
                 }
-                    .disabled(isUpdateBusy)
+                    .disabled(model.isUpdateBusy)
                     .help("Asks GitHub for the newest SplashGUI release. A quiet check also runs once at launch; this never installs anything by itself.")
                 updateStatusView
                 Spacer()
             }
             engineSourceControls
-        }
-    }
-
-    private var isUpdateBusy: Bool {
-        switch model.appUpdateStep {
-        case .checking, .downloading, .verifying, .staging, .installing: return true
-        default: return false
         }
     }
 
@@ -93,7 +86,10 @@ struct AppSettingsView: View {
         Task {
             do { try await model.appUpdater.install(info) }
             catch {
-                model.appUpdateStep = .failed((error as? LocalizedError)?.errorDescription ?? "\(error)")
+                // Canonical step, not the mirror: the watcher (AppModel.handleUpdateStep) runs
+                // off the publisher, and writing appUpdateStep directly bypasses it — the
+                // install-failure alert would never fire and the canonical step would stay stale.
+                model.appUpdater.step = .failed((error as? LocalizedError)?.errorDescription ?? "\(error)")
             }
         }
     }
@@ -236,7 +232,8 @@ func presentUpdateCheckResult(_ step: AppUpdater.Step, model: AppModel) {
             Task {
                 do { try await model.appUpdater.install(info) }
                 catch {
-                    model.appUpdateStep = .failed((error as? LocalizedError)?.errorDescription ?? "\(error)")
+                    // Canonical step — see installUpdate's comment (the watcher runs off the publisher).
+                    model.appUpdater.step = .failed((error as? LocalizedError)?.errorDescription ?? "\(error)")
                 }
             }
         }

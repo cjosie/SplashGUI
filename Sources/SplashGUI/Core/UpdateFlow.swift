@@ -10,6 +10,7 @@ final class UpdateHUDController {
     private let panel: NSPanel
     private let status: NSTextField
     private let bar: NSProgressIndicator
+    private var currentStep: AppUpdater.Step = .idle
 
     init() {
         status = NSTextField(labelWithString: "")
@@ -46,13 +47,21 @@ final class UpdateHUDController {
     }
 
     func show(step: AppUpdater.Step, progress: Double) {
-        status.stringValue = Self.statusText(step: step, progress: progress)
-        bar.doubleValue = progress * 100
+        currentStep = step
+        render(progress: progress)
         bar.isHidden = step != .downloading
         panel.orderFrontRegardless()
     }
 
     func setProgress(_ progress: Double) {
+        // Re-render the text too: it carries the percentage during download, and the step and
+        // progress sinks deliver as separate async Tasks — a text rendered once at show() would
+        // freeze at whatever stale mirror value that Task saw.
+        render(progress: progress)
+    }
+
+    private func render(progress: Double) {
+        status.stringValue = Self.statusText(step: currentStep, progress: progress)
         bar.doubleValue = progress * 100
     }
 
@@ -98,6 +107,12 @@ func restartApp() {
     proc.arguments = ["-c",
                       "i=0; while kill -0 \"$1\" 2>/dev/null && [ \"$i\" -lt 150 ]; do sleep 0.2; i=$((i+1)); done; exec /usr/bin/open \"$2\"",
                       "sh", String(pid), Bundle.main.bundleURL.path]
-    try? proc.run()
+    do { try proc.run() }
+    catch {
+        // /bin/sh spawn failed (theoretical): a direct launch may still be swallowed by
+        // LaunchServices while we exit, but best-effort beats the dead icon.
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL,
+                                           configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+    }
     NSApp.terminate(nil)
 }

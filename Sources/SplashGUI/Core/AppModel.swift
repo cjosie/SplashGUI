@@ -98,6 +98,14 @@ final class AppModel: ObservableObject {
     @Published var engineProgress: Double = 0
     @Published var appUpdateStep: AppUpdater.Step = .idle
     @Published var appUpdateProgress: Double = 0
+    // Gates both Check-for-Updates entry points (the ⚙, pane and the app menu): a check
+    // started mid-install clobbers the canonical step and hides the HUD.
+    var isUpdateBusy: Bool {
+        switch appUpdateStep {
+        case .checking, .downloading, .verifying, .staging, .installing: return true
+        default: return false
+        }
+    }
     @Published var engineVersion: String?
     @Published var engineResolvedVersion: String?
     // The Homebrew-casked engine's version, if one is installed. Read on demand: `brew
@@ -547,22 +555,27 @@ final class AppModel: ObservableObject {
     private func handleUpdateStep(_ step: AppUpdater.Step) {
         let prev = prevUpdateStep
         prevUpdateStep = step
+        // Modals are headless-hostile: the harness constructs AppModel against the live tree,
+        // so every runModal path here rides the same SPLASHGUI_TEST gate as the HUD.
+        let testMode = ProcessInfo.processInfo.environment["SPLASHGUI_TEST"] != nil
         switch step {
         case .downloading, .verifying, .staging, .installing:
-            if ProcessInfo.processInfo.environment["SPLASHGUI_TEST"] == nil {
+            if !testMode {
                 let hud = updateHUD ?? UpdateHUDController()
                 updateHUD = hud
-                hud.show(step: step, progress: appUpdateProgress)
+                // Canonical progress, not the mirror: the step sink's Task can run before the
+                // progress sink's, so the mirror may still hold the previous install's value.
+                hud.show(step: step, progress: appUpdater.progress)
             }
         case .installedRestart:
             updateHUD?.hide()
-            promptRestart()
+            if !testMode { promptRestart() }
         case .failed(let message):
             updateHUD?.hide()
             // A check failure already pops its own alert (presentUpdateCheckResult); only an
             // INSTALL failure needs one here — the menu-bar path has no other surface, and
             // the ⚙, pane's inline red text is easy to miss behind the modal flow.
-            if prev == .downloading || prev == .verifying || prev == .staging || prev == .installing {
+            if !testMode && (prev == .downloading || prev == .verifying || prev == .staging || prev == .installing) {
                 let alert = NSAlert()
                 alert.messageText = "Update failed"
                 alert.informativeText = message

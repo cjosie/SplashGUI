@@ -1314,8 +1314,10 @@ func runTests() {
           !extOlder.external && extOlder.ensure == true)
     let future = EnginePin(version: "9.9.9", sha256: String(repeating: "c", count: 64),
                            url: "https://github.com/incoai/splash/releases/download/9.9.9/splash-9.9.9-arm64-macos26.tar.gz")
-    let equalPin = EnginePin(version: "1.8.2", sha256: String(repeating: "d", count: 64),
-                             url: "https://github.com/incoai/splash/releases/download/1.8.2/splash-1.8.2-arm64-macos26.tar.gz")
+    // Fed from the compiled pin (same philosophy as assetsPin above): a bump must not stale
+    // this fixture — the test is about plan logic at equality, not about any one version.
+    let equalPin = EnginePin(version: pinV, sha256: String(repeating: "d", count: 64),
+                             url: "https://github.com/incoai/splash/releases/download/\(pinV)/splash-\(pinV)-arm64-macos26.tar.gz")
     let extLatestKeep = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
                                             installedVersion: "1.6.0", checkUpdate: false,
                                             latest: stale, pinnedVersion: PIN, externalVersion: "1.6.0")
@@ -1323,8 +1325,8 @@ func runTests() {
           !extLatestKeep.external && extLatestKeep.ensure == false && extLatestKeep.override == nil,
           "\(extLatestKeep)")
     let latestEqual = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
-                                          installedVersion: "1.8.2", checkUpdate: false,
-                                          latest: equalPin, pinnedVersion: PIN, externalVersion: "1.8.2")
+                                          installedVersion: pinV, checkUpdate: false,
+                                          latest: equalPin, pinnedVersion: PIN, externalVersion: pinV)
     check("latest with the resolver answer equal to what is installed keeps it — no duplicate download",
           !latestEqual.external && latestEqual.ensure == false && latestEqual.override == nil,
           "\(latestEqual)")
@@ -2947,6 +2949,10 @@ func checkFailureSurfacing() {
     check("starting blocks a second Start", !m.canStart)
     m.phase = .stopped
     check("a clean stop can start", m.canStart)
+    m.appUpdateStep = .installing
+    check("an in-flight update blocks a second check", m.isUpdateBusy)
+    m.appUpdateStep = .idle
+    check("a settled update frees the check button", !m.isUpdateBusy)
 }
 
 // MARK: - app self-update resolution (pure)

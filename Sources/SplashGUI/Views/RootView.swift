@@ -55,6 +55,7 @@ struct SplashGUIApp: App {
                         presentUpdateCheckResult(model.appUpdater.step, model: model)
                     }
                 }
+                    .disabled(model.isUpdateBusy)
             }
         }
 
