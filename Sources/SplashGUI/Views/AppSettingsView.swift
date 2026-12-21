@@ -132,7 +132,7 @@ struct AppSettingsView: View {
                 // session 10: a releases-page link and the .dmg's sha were fed in). The URL
                 // hint mirrors the asset list so the right row gets right-clicked → Copy
                 // link address; the sha hint points at the .tar.gz sidecar, not the .dmg.
-                LabeledField("Engine version", $model.config.engineVersionOverride, width: 150, prompt: "e.g. 1.8.2")
+                LabeledField("Engine version", $model.config.engineVersionOverride, width: 150, prompt: "e.g. 1.9.1")
                 // URL + SHA fill the row to the card's right edge (owner) — same padding as the
                 // labels get on the left.
                 LabeledField("Engine URL", $model.config.engineURLOverride, prompt: "splash-…-arm64-macos26.tar.gz download link")

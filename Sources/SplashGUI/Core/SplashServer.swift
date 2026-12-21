@@ -389,9 +389,12 @@ final class SplashServer {
             args += ["--max-memory", config.maxMemory]
         }
         // int8 is the engine's default (serve_options.py), so the flag rides only on a resolved
-        // non-default value — effective() never passes "auto" here, so this is a plain
-        // compare-to-default like --state-format / --cached-states.
-        if config.kvFormat != "int8" { args += ["--kv-format", config.kvFormat] }
+        // non-default value. A launch copy can still carry "auto" after effective(): the fact
+        // clearing resets a stale nvfp4/q4 kv-format to it, and the engine refuses "auto"
+        // (choices int8/bf16/nvfp4/q4_gs32_zpf16) — auto/empty drops the flag to the default.
+        if config.kvFormat != "int8", !RunConfig.isAuto(config.kvFormat) {
+            args += ["--kv-format", config.kvFormat]
+        }
         // The SSD tier's quota. "0" turns the tier off and has to be passed; "auto" leaves it
         // to the engine (a quarter of the volume's free space, up to 32G) by leaving the flag
         // out; a size like 10G sets it.
@@ -415,6 +418,10 @@ final class SplashServer {
         if abs(config.decodeShare - 0.5) > 0.001 {
             args += ["--decode-share", String(format: "%.2f", config.decodeShare)]
         }
+        // 500 ms is the engine's default (engine 1.9.0), so the flag rides only on a typed value.
+        if !config.decodeGap.isEmpty {
+            args += ["--decode-gap", config.decodeGap]
+        }
         // 100 is the engine's default (no pauses), so the flag rides only below it.
         if config.gpuShare != 100 { args += ["--gpu-share", String(config.gpuShare)] }
         if config.offline { args += ["--offline"] }
@@ -432,6 +439,8 @@ final class SplashServer {
         // "auto" is the engine's default since 1.8.1, so only an explicit off or on rides argv.
         if config.pleFileCache != "auto" { args += ["--ple-file-cache", config.pleFileCache] }
         if !config.expertMemory.isEmpty { args += ["--expert-memory", config.expertMemory] }
+        // "off" is the engine's default (engine 1.9.1), so only "on" rides argv.
+        if config.expertFileCache == "on" { args += ["--expert-file-cache", config.expertFileCache] }
         if !config.sparseKvMemory.isEmpty { args += ["--sparse-kv-memory", config.sparseKvMemory] }
         // Engine-wide network/cache flags surfaced by the Serve and Engine tabs. apiKey is deliberately
         // absent here — it goes to the child environment in launch(), never on argv.

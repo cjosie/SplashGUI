@@ -110,9 +110,9 @@ struct ServeTab: View {
                 LabeledField("Max image pixels", $model.config.run.maxImagePixels, width: 120, prompt: "e.g. 4194304")
                     .help("Most resized pixels per image (serve --max-image-pixels); bounds the vision scratch one image needs. Blank leaves the engine default (4194304). Acts on vision models; a text-only model ignores it. Restart to apply.")
                 LabeledField("Queue limit", $model.config.run.queueSize, width: 120, prompt: "e.g. 32")
-                    .help("Requests admitted at once, running or waiting; more get 503 (serve --queue-size). Blank leaves the engine default (32). Restart to apply.")
-                LabeledField("Max concurrent", $model.config.run.maxConcurrentRequests, width: 120, prompt: "1–8")
-                    .help("Requests the engine runs at once, 1 to 8 (serve --max-concurrent-requests). More let more clients be answered together, each a little slower, and take memory for their states; where that leaves less context, the start logs it. Blank leaves the engine default (4). Restart to apply.")
+                    .help("Requests admitted at once, running or waiting; more get 503 (serve --queue-size). Blank leaves the engine default since 1.9.1: Auto — twice Max concurrent, at least 32. Restart to apply.")
+                LabeledField("Max concurrent", $model.config.run.maxConcurrentRequests, width: 120, prompt: "1–64")
+                    .help("Requests the engine runs at once, 1 to 64 (serve --max-concurrent-requests; the ceiling was 8 before engine 1.9.1). More let more clients be answered together, each slower, and take memory for their states and arenas; where that leaves less context, the start logs it — at 32 or more, BF16 state format lets memory run more of them. Blank leaves the engine default (4). Restart to apply.")
             }
             SliderNumberField(
                 label: "Decode share",
@@ -121,6 +121,8 @@ struct ServeTab: View {
             )
             .frame(maxWidth: 420, alignment: .leading)
             .help("A scheduler knob for concurrent requests (serve --decode-share): while a new prompt prefills and other requests are decoding, each unit of prefill time owes this much decode time to the lanes already answering. 0.5 (the default); higher keeps in-flight outputs fast at the cost of the new prompt's TTFT; 0 alternates one command each. A lone request is unaffected. Restart to apply.")
+            LabeledField("Decode gap", $model.config.run.decodeGap, width: 120, prompt: "e.g. 500")
+                .help("The longest a new prompt's prefill runs at once while other requests decode (serve --decode-gap, engine 1.9.0), whole milliseconds from 1 to 30000; the engine default is 500. Lower keeps in-flight answers smoother beside a long prompt — their wait between tokens stays within about this plus one decode cycle — at the cost of that prompt's speed. A lone request is unaffected. Blank leaves the engine default. Restart to apply.")
             // Engine 1.8.1's power knob at the stock app's three Energy Mode points, beside the
             // other concurrency-shaping one. The field stores whole percents; the picker drives
             // a String view of it.

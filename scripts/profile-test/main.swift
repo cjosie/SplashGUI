@@ -5,7 +5,7 @@ import SwiftUI
 import Network
 
 let A = "unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS"
-let B = "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0"
+let B = "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0"
 let C = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
 
 var failures = 0
@@ -28,7 +28,7 @@ func runTests() {
     check("old config decodes — typed values survived",
           cfg.run.maxContext == "100K" && cfg.sampling.temperature == 0.23,
           "\(cfg.run.maxContext) / \(cfg.sampling.temperature)")
-    check("schemaVersion migrated to 14", cfg.run.schemaVersion == 14, "\(cfg.run.schemaVersion ?? -1)")
+    check("schemaVersion migrated to 15", cfg.run.schemaVersion == 15, "\(cfg.run.schemaVersion ?? -1)")
     let brew = EngineInstaller.externalEngineVersion()
     check("schema 7 prefers a Homebrew engine when one is installed",
           brew == nil ? cfg.engineMode == .pinned : cfg.engineMode == .homebrew,
@@ -56,7 +56,7 @@ func runTests() {
     v7.run.thinkingTokenBudget = "16384"
     v7.run.verifyRowsAll = true
     ConfigStore.migrate(&v7)
-    check("v7 config migrates through to schema 14", v7.run.schemaVersion == 14, "\(v7.run.schemaVersion ?? -1)")
+    check("v7 config migrates through to schema 15", v7.run.schemaVersion == 15, "\(v7.run.schemaVersion ?? -1)")
     check("v8 seeds a profile with the current model's live knobs",
           v7.modelProfiles[A]?.pleMemory == "2G"
             && v7.modelProfiles[A]?.expertMemory == "16G"
@@ -90,7 +90,7 @@ func runTests() {
     v8.run.allowedHosts = ["host.docker.internal"]
     v8.run.apiKey = "s3cret"
     ConfigStore.migrate(&v8)
-    check("v8 config migrates through to schema 14", v8.run.schemaVersion == 14, "\(v8.run.schemaVersion ?? -1)")
+    check("v8 config migrates through to schema 15", v8.run.schemaVersion == 15, "\(v8.run.schemaVersion ?? -1)")
     check("v8→v9 preserves already-set additive fields", v8.run.allowedHosts == ["host.docker.internal"]
           && v8.run.apiKey == "s3cret", v8.run.allowedHosts.joined(separator: ","))
 
@@ -102,7 +102,7 @@ func runTests() {
     v9.run.reasoningEffortOverride = "high"
     v9.run.samplingDefaults = ["temperature=0.7"]
     ConfigStore.migrate(&v9)
-    check("v9 config migrates to schema 14", v9.run.schemaVersion == 14, "\(v9.run.schemaVersion ?? -1)")
+    check("v9 config migrates to schema 15", v9.run.schemaVersion == 15, "\(v9.run.schemaVersion ?? -1)")
     check("v9→v10 preserves already-set additive fields and defaults the rest",
           v9.run.reasoningEffortOverride == "high" && v9.run.samplingDefaults == ["temperature=0.7"]
             && v9.run.weights == "original" && v9.run.stateFormat == "fp32"
@@ -117,7 +117,7 @@ func runTests() {
     v10.run.modelID = A
     v10.run.weights = "auto"
     ConfigStore.migrate(&v10)
-    check("v10 config migrates to schema 14", v10.run.schemaVersion == 14, "\(v10.run.schemaVersion ?? -1)")
+    check("v10 config migrates to schema 15", v10.run.schemaVersion == 15, "\(v10.run.schemaVersion ?? -1)")
     check("v10→v11 preserves set fields and defaults the two new ones",
           v10.run.weights == "auto" && v10.run.strictThinking == "off"
             && v10.run.loopAdapter.isEmpty, v10.run.loopAdapter)
@@ -152,7 +152,7 @@ func runTests() {
           "\(m.prefillMaxSession ?? -1)")
     check("untuned model: maxContext back to auto", m.config.run.maxContext == "auto", m.config.run.maxContext)
     check("untuned model: languageOnly off", m.config.run.languageOnly == false)
-    // W4: ONE guarded binding for the Bonsai 2 row, shared by every Bonsai pin in this run —
+    // W4: ONE guarded binding for the Bonsai row, shared by every Bonsai pin in this run —
     // a curated row that disappears must SKIP its pins, never crash the harness (the old code
     // force-unwrapped the same row under several names below).
     let bonsaiRow = CatalogModel.catalog.first { $0.id == B }
@@ -167,7 +167,7 @@ func runTests() {
               "\(m.config.run.samplingDefaults)")
     } else {
         skip("switch mirrors the new model's fields into the serve defaults, manual entries ride",
-             "Bonsai 2 row removed from catalog")
+             "Bonsai 2.5 row removed from catalog")
     }
 
     // C: switching back restores the saved profile.
@@ -193,34 +193,23 @@ func runTests() {
     m.selectModelID(C)
     check("Qwen Q4_K_M card temp 1.0", m.config.sampling.temperature == 1.0, "\(m.config.sampling.temperature)")
     check("Qwen Q4_K_M card topP 0.95", m.config.sampling.topP == 0.95)
+    // Bonsai 2.5's card recommends min_p 0.0 in both modes (Bonsai 2 asked 0.05 in thinking
+    // mode — both read off the live HF cards 2026-12-09; sweep R1-F9).
     if let bonsai = bonsaiRow {
-        check("Bonsai hides the unsupported 'low' effort",
+        check("Bonsai 2.5 hides the unsupported 'low' effort",
               bonsai.supportedEfforts?.contains("low") == false
                 && bonsai.supportedEfforts?.contains("xhigh") == true,
               "\(bonsai.supportedEfforts ?? [])")
+        check("Bonsai 2.5 keeps its card's min_p 0.0", bonsai.cardMinP == 0.0)
     } else {
-        skip("Bonsai hides the unsupported 'low' effort", "Bonsai 2 row removed from catalog")
-    }
-    // Bonsai 2.5's card carries the same effort quirk AND a different thinking-mode min_p
-    // (0.0 vs Bonsai 2's 0.05 — both read off the live HF cards 2026-12-09; sweep R1-F9).
-    // Pin both so neither row drifts by analogy with the other. A separate catalog row, so
-    // its own guarded binding — a removed row skips these pins instead of crashing (W4).
-    if let bonsai25 = CatalogModel.catalog.first(where: { $0.id == "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0" }) {
-        check("Bonsai 2.5 hides the unsupported 'low' effort too",
-              bonsai25.supportedEfforts?.contains("low") == false
-                && bonsai25.supportedEfforts?.contains("xhigh") == true,
-              "\(bonsai25.supportedEfforts ?? [])")
-        check("Bonsai 2.5 keeps its card's min_p 0.0 (not Bonsai 2's 0.05)", bonsai25.cardMinP == 0.0)
-    } else {
-        skip("Bonsai 2.5 hides the unsupported 'low' effort too", "Bonsai 2.5 row removed from catalog")
-        skip("Bonsai 2.5 keeps its card's min_p 0.0 (not Bonsai 2's 0.05)",
-             "Bonsai 2.5 row removed from catalog")
+        skip("Bonsai 2.5 hides the unsupported 'low' effort", "Bonsai 2.5 row removed from catalog")
+        skip("Bonsai 2.5 keeps its card's min_p 0.0", "Bonsai 2.5 row removed from catalog")
     }
     m.config.run.modelID = B
     if let bonsai = bonsaiRow {
         check("model exposes the filtered effort list", m.supportedEfforts == bonsai.supportedEfforts)
     } else {
-        skip("model exposes the filtered effort list", "Bonsai 2 row removed from catalog")
+        skip("model exposes the filtered effort list", "Bonsai 2.5 row removed from catalog")
     }
     m.config.run.modelID = "someone/Custom-Model:x"
     check("hand-typed ID offers every effort", m.supportedEfforts == CatalogModel.allEfforts)
@@ -269,7 +258,7 @@ func runTests() {
           "\(reread.modelProfiles[B]?.sampling.temperature ?? -1)")
     check("typed temp 0.55 survives a save", reread.sampling.temperature == 0.55,
           "\(reread.sampling.temperature)")
-    check("schemaVersion stays 14", reread.run.schemaVersion == 14)
+    check("schemaVersion stays 15", reread.run.schemaVersion == 15)
     // startOnLaunch is absent from this v2 fixture — the tolerant decoder must default it
     // false, not throw the whole config back to factory (the Codable missing-key trap).
     check("startOnLaunch defaults false when the key is absent", reread.startOnLaunch == false)
@@ -572,9 +561,61 @@ func runTests() {
     v13.run.pleFileCache = "on"
     v13.run.gpuShare = 90
     ConfigStore.migrate(&v13)
-    check("v13 config migrates to schema 14 with its values untouched",
-          v13.run.schemaVersion == 14 && v13.run.pleFileCache == "on" && v13.run.gpuShare == 90,
+    check("v13 config migrates to schema 15 with its values untouched",
+          v13.run.schemaVersion == 15 && v13.run.pleFileCache == "on" && v13.run.gpuShare == 90,
           "\(v13.run.schemaVersion ?? -1)")
+    // Schema 15 (engine 1.9.1): --decode-gap joins as a global numeric field and
+    // --expert-file-cache as a per-model mode beside pleFileCache; the q4_gs32_zpf16 kv choice
+    // rides the families' kv_formats fact.
+    var s15 = RunConfig()
+    s15.decodeGap = "250"
+    s15.expertFileCache = "on"
+    let s15Args = SplashServer.buildArguments(for: s15)
+    check("decode gap reaches the engine when set", flagValue(s15Args, "--decode-gap") == "250",
+          s15Args.joined(separator: " "))
+    check("expert file cache reaches the engine when on",
+          flagValue(s15Args, "--expert-file-cache") == "on", s15Args.joined(separator: " "))
+    let s15Defaults = SplashServer.buildArguments(for: RunConfig())
+    check("schema-15 flags stay off the command line by default",
+          !s15Defaults.contains("--decode-gap") && !s15Defaults.contains("--expert-file-cache"),
+          s15Defaults.joined(separator: " "))
+    let preS15 = #"{"run":{"port":8127,"modelID":"someone/Model:x"}}"#
+    if let p15d = preS15.data(using: .utf8),
+       let p15 = try? JSONDecoder().decode(AppConfig.self, from: p15d) {
+        check("schema-15 fields absent decode defaulted without losing the config",
+              p15.run.decodeGap.isEmpty && p15.run.expertFileCache == "off" && p15.run.port == 8127)
+    } else {
+        check("schema-15 fields absent decode defaulted without losing the config", false, "decoder threw")
+    }
+    var s15cfg = AppConfig()
+    s15cfg.run.decodeGap = "750"
+    s15cfg.run.expertFileCache = "on"
+    if let s15e = try? JSONEncoder().encode(s15cfg),
+       let s15back = try? JSONDecoder().decode(AppConfig.self, from: s15e) {
+        check("schema-15 fields round-trip through a save",
+              s15back.run.decodeGap == "750" && s15back.run.expertFileCache == "on")
+    } else {
+        check("schema-15 fields round-trip through a save", false, "encode/decode threw")
+    }
+    // The per-model plumbing: snapshot captures expertFileCache, apply writes it back.
+    var snapCfg = AppConfig()
+    snapCfg.run.modelID = A
+    snapCfg.run.expertFileCache = "on"
+    let snapProfile = ModelProfile.snapshot(of: snapCfg)
+    var applied = AppConfig()
+    applied.apply(profile: snapProfile)
+    check("expert file cache rides the model profile",
+          snapProfile.expertFileCache == "on" && applied.run.expertFileCache == "on",
+          "\(snapProfile.expertFileCache) \(applied.run.expertFileCache)")
+    // v14→v15: additive fields, so the step rewrites nothing already set.
+    var v14 = AppConfig()
+    v14.run.schemaVersion = 14
+    v14.run.modelID = A
+    v14.run.decodeGap = "300"
+    ConfigStore.migrate(&v14)
+    check("v14 config migrates to schema 15 with its values untouched",
+          v14.run.schemaVersion == 15 && v14.run.decodeGap == "300",
+          "\(v14.run.schemaVersion ?? -1)")
     // LoRA from Hub: AppModel fetches a repo spelling into the engine's cache before launch
     // and serve gets the resolved folder; buildArguments itself passes whatever loraDir holds.
     check("a Hub repo spelling is detected for the pre-launch fetch",
@@ -620,14 +661,48 @@ func runTests() {
           flagValue(SplashServer.buildArguments(for: hubLora), "--lora") == "owner/repo:folder")
     let nvfp4Rows = CatalogModel.catalog.filter { $0.supportsNvfp4 }.map(\.id)
     check("only the Qwen4-35B-A3B rows claim nvfp4",
-          Set(nvfp4Rows) == ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", "mlx-community/Qwen4-35B-A3B-4bit"],
+          Set(nvfp4Rows) == ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", "mlx-community/Qwen4-35B-A3B-4bit",
+                             "unsloth/Qwen4-35B-A3B-GGUF:UD-Q2_K_XL"],
           "\(nvfp4Rows)")
+    let q4Rows = CatalogModel.catalog.filter { $0.supportsQ4Kv }.map(\.id)
+    check("only the Muse-Glimmer rows claim q4",
+          Set(q4Rows) == ["meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K",
+                          "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit"],
+          "\(q4Rows)")
     var clr13 = RunConfig()
     clr13.modelID = "unsloth/flint-GGUF:UD-Q4_K_XL"
     clr13.kvFormat = "nvfp4"
     clr13.clearingUnsupportedMemoryKnobs(forModelID: clr13.modelID)
     check("launch clear drops a stale nvfp4 for a family that lacks it", clr13.kvFormat == "auto",
           clr13.kvFormat)
+    // Schema 15 (engine 1.9.1): expertFileCache joins the expert gate, and a stale
+    // q4_gs32_zpf16 resets to Auto for a family that was never trained with it. Qwen3.8-27B
+    // has neither experts nor a q4 kv_formats entry.
+    var clr15 = RunConfig()
+    clr15.modelID = A
+    clr15.expertFileCache = "on"
+    clr15.kvFormat = "q4_gs32_zpf16"
+    clr15.clearingUnsupportedMemoryKnobs(forModelID: clr15.modelID)
+    check("launch clear drops expert file cache and a stale q4 for families that lack them",
+          clr15.expertFileCache == "off" && clr15.kvFormat == "auto",
+          "\(clr15.expertFileCache) \(clr15.kvFormat)")
+    // The cleared launch copy must not ride "auto" to argv: the engine's --kv-format choices are
+    // int8/bf16/nvfp4/q4_gs32_zpf16 (serve_options.py), so buildArguments drops auto/empty.
+    var clrArgv = RunConfig()
+    clrArgv.modelID = A
+    clrArgv.kvFormat = "q4_gs32_zpf16"
+    clrArgv.clearingUnsupportedMemoryKnobs(forModelID: clrArgv.modelID)
+    check("cleared kv-format auto never rides argv (the engine refuses the value)",
+          !SplashServer.buildArguments(for: clrArgv).contains("--kv-format"),
+          SplashServer.buildArguments(for: clrArgv).joined(separator: " "))
+    var efcOn = RunConfig()
+    efcOn.expertFileCache = "on"
+    var efcHandEdited = RunConfig()
+    efcHandEdited.expertFileCache = "true"
+    check("expert file cache rides only on == on; hand-edited modes stay off argv",
+          flagValue(SplashServer.buildArguments(for: efcOn), "--expert-file-cache") == "on"
+            && !SplashServer.buildArguments(for: efcHandEdited).contains("--expert-file-cache"),
+          SplashServer.buildArguments(for: efcOn).joined(separator: " "))
     var key = RunConfig()
     key.apiKey = "s3cret"
     check("api key never appears in argv (secret → env)",
@@ -1016,7 +1091,7 @@ func runTests() {
             check("all-auto schema 5 migrates to Auto on", migrated.run.auto == true)
             check("all-auto migration leaves KV at auto",
                   migrated.run.kvFormat == "auto", migrated.run.kvFormat)
-            check("all-auto migration lands on schema 14", migrated.run.schemaVersion == 14)
+            check("all-auto migration lands on schema 15", migrated.run.schemaVersion == 15)
         } else {
             check("all-auto schema 5 migrates to Auto on", false, "fixture write failed")
         }
@@ -1034,11 +1109,11 @@ func runTests() {
         check("legacy sampling without presencePenalty/minP decodes defaulted", false, "threw")
     }
     if let bonsai = bonsaiRow {
-        check("Bonsai card: min_p 0.05, presence 0 in thinking mode",
-              bonsai.cardProfile().sampling.minP == 0.05
+        check("Bonsai 2.5 card: min_p 0.0, presence 0 in thinking mode",
+              bonsai.cardProfile().sampling.minP == 0.0
                 && bonsai.cardProfile().sampling.presencePenalty == 0)
     } else {
-        skip("Bonsai card: min_p 0.05, presence 0 in thinking mode", "Bonsai 2 row removed from catalog")
+        skip("Bonsai 2.5 card: min_p 0.0, presence 0 in thinking mode", "Bonsai 2.5 row removed from catalog")
     }
     m.config.run.modelID = A
     m.applyCardOffSampling()
@@ -1492,6 +1567,7 @@ func runTests() {
             // is no fact to check against — skip the assertion rather than fail it.
             if let formats = f["kv_formats"] as? [String] {
                 if entry.supportsNvfp4 != formats.contains("nvfp4") { bad.append("nvfp4") }
+                if entry.supportsQ4Kv != formats.contains("q4_gs32_zpf16") { bad.append("q4") }
             }
             return bad.isEmpty ? nil : "\(entry.id): \(bad.joined(separator: ",")) != engine \(entry.family)"
         }
@@ -1925,7 +2001,7 @@ func checkStockImport() {
         "--chat-template-file": "/tmp/tpl.jinja", "--max-request-size": "256M",
         "--max-image-pixels": "1048576", "--shutdown-timeout": "10", "--queue-size": "16",
         "--max-concurrent-requests": "2", "--disable-ane": "true", "--recalibrate-ane": "true",
-        "--allow-idle-sleep": "true",
+        "--allow-idle-sleep": "true", "--decode-gap": "250", "--expert-file-cache": "on",
     ]
     stock.localModels = ["/Models/Qwen3.8-27B-UD-IQ3_XXS.gguf"]
     stock.efforts = [stock.model: "low"]
@@ -1943,14 +2019,14 @@ func checkStockImport() {
           c.run.languageOnly && abs(c.run.decodeShare - 0.25) < 0.0001
             && c.run.lanAccess && c.run.idleRelease == "30m"
             && c.run.persistentCache && c.run.thinkingTokenBudget == "4096"
-            && c.run.verifyRowsAll && c.run.showWebUI == false)
+            && c.run.verifyRowsAll && c.run.showWebUI == false && c.run.decodeGap == "250")
     check("effort lands in both places and wins over the Chat's per-model effort",
           c.run.defaultReasoningEffort == "high" && c.sampling.reasoningEffort == "high")
     check("served name takes the first name and reports the drop",
           c.run.servedModelName == "ink"
             && r.changes.contains { $0.contains("dropped") })
     check("memory knobs ride through", c.run.pleMemory == "2G" && c.run.expertMemory == "off"
-          && c.run.sparseKvMemory == "1200M")
+          && c.run.sparseKvMemory == "1200M" && c.run.expertFileCache == "on")
     // The engine-wide network/cache flags the Settings pane now surfaces (schema 9). The list
     // flag splits on comma/whitespace like stock's items().
     check("the Settings-pane network/cache flags import",
@@ -3021,7 +3097,7 @@ func checkX1Wave2() {
         check("M10 keyless config decodes with schemaVersion nil",
               cfg.run.schemaVersion == nil, "\(cfg.run.schemaVersion ?? -1)")
         ConfigStore.migrate(&cfg)
-        check("M10 keyless config migrates 1→14", cfg.run.schemaVersion == 14,
+        check("M10 keyless config migrates 1→15", cfg.run.schemaVersion == 15,
               "\(cfg.run.schemaVersion ?? -1)")
         check("M10 v2 ran: the int8 KV pick no longer survives", cfg.run.kvFormat != "int8",
               cfg.run.kvFormat)
@@ -3044,33 +3120,34 @@ func checkX1Wave2() {
     ]]),
        var cfg5 = try? JSONDecoder().decode(AppConfig.self, from: d5) {
         ConfigStore.migrate(&cfg5)
-        check("M10 schema 5 migrates to Auto on and schema 14",
+        check("M10 schema 5 migrates to Auto on and schema 15",
               cfg5.run.auto == true && cfg5.run.kvFormat == "auto"
-                && cfg5.run.schemaVersion == 14,
+                && cfg5.run.schemaVersion == 15,
               "auto=\(cfg5.run.auto) kv=\(cfg5.run.kvFormat) v=\(cfg5.run.schemaVersion ?? -1)")
     } else {
         check("M10 schema 5 fixture decodes", false, "encode/decode threw")
     }
-    // Key present at 11 → migrates through 12 (taskbar), 13 (engine 1.8.0) and 14 (engine 1.8.1), values untouched.
+    // Key present at 11 → migrates through 12 (taskbar), 13 (engine 1.8.0), 14 (engine 1.8.1)
+    // and 15 (engine 1.9.1), values untouched.
     if let d11 = try? JSONSerialization.data(withJSONObject: ["run": [
         "schemaVersion": 11, "modelID": "someone/Model:x",
         "maxContext": "64K", "kvFormat": "bf16", "maxCacheDisk": "10G",
     ]]),
        var cfg11 = try? JSONDecoder().decode(AppConfig.self, from: d11) {
         ConfigStore.migrate(&cfg11)
-        check("M10 schema 11 config migrates to 14 untouched",
-              cfg11.run.schemaVersion == 14 && cfg11.run.kvFormat == "bf16"
+        check("M10 schema 11 config migrates to 15 untouched",
+              cfg11.run.schemaVersion == 15 && cfg11.run.kvFormat == "bf16"
                 && cfg11.run.maxCacheDisk == "10G" && cfg11.run.auto == true
                 && cfg11.modelProfiles.isEmpty,
               "v=\(cfg11.run.schemaVersion ?? -1) kv=\(cfg11.run.kvFormat)")
     } else {
         check("M10 schema 11 fixture decodes", false, "encode/decode threw")
     }
-    // A freshly constructed config (nil) migrates 1→14, so the first save writes 14.
+    // A freshly constructed config (nil) migrates 1→15, so the first save writes 15.
     var fresh = AppConfig()
     check("M10 a fresh config starts keyless", fresh.run.schemaVersion == nil)
     ConfigStore.migrate(&fresh)
-    check("M10 a fresh config migrates 1→14", fresh.run.schemaVersion == 14,
+    check("M10 a fresh config migrates 1→15", fresh.run.schemaVersion == 15,
           "\(fresh.run.schemaVersion ?? -1)")
 
     // L11: a save failure sets lastSaveError; a good save clears it.

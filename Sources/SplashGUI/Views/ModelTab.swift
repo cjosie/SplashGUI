@@ -32,7 +32,9 @@ struct ModelTab: View {
     // activation precisions, and the model-run options (loop adapter, PLE, expert/sparse-KV
     // memory, verify rows — each gated per model).
     private var modelColumnLeft: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // One read per render — each memoryKnobs call resolves the engine-version key on disk.
+        let knobs = model.memoryKnobs
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text("Model")
                     .fixedSize(horizontal: true, vertical: false)
@@ -95,15 +97,20 @@ struct ModelTab: View {
                     Text("INT8").tag("int8")
                     // NVFP4 only where the family was trained with it (Qwen4-35B-A3B alone at
                     // the 1.8.0 pin; the engine refuses the value elsewhere).
-                    if model.memoryKnobs.nvfp4 {
+                    if knobs.nvfp4 {
                         Text("NVFP4").tag("nvfp4")
+                    }
+                    // Q4 (q4_gs32_zpf16) only where the family was trained with it (Muse Glimmer
+                    // alone at the 1.9.1 pin; its sliding windows stay bf16).
+                    if knobs.q4 {
+                        Text("Q4").tag("q4_gs32_zpf16")
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
                 .disabled(model.config.run.auto)
-                .help("KV cache precision. BF16 is fastest at long contexts and exact; INT8 halves KV memory for RAM-constrained machines, but slows decode at depth and can cost accuracy. NVFP4 (Qwen4-35B-A3B alone) stores the 4-bit KV the model was trained with in about 0.58× INT8's memory. With Auto on, the app picks BF16 and only drops to INT8 when BF16 would leave under a 32K window. Restart to apply.")
+                .help("KV cache precision. BF16 is fastest at long contexts and exact; INT8 halves KV memory for RAM-constrained machines, but slows decode at depth and can cost accuracy. NVFP4 (Qwen4-35B-A3B alone) stores the 4-bit KV the model was trained with in about 0.58× INT8's memory; Q4 (Muse Glimmer alone) is that model's trained 4-bit KV, its sliding windows staying BF16. With Auto on, the app picks BF16 and only drops to INT8 when BF16 would leave under a 32K window. Restart to apply.")
             }
             // Schema-10 model-shape pickers. Each shows the engine's own default as the first
             // segment; at that value nothing is passed on the command line.
@@ -111,7 +118,7 @@ struct ModelTab: View {
                 .help("How this model's weights load (serve --weights). Original: weights load exactly as on-disk. Auto: BF16/F16 are loaded at Q8_0, about half their memory and the bytes a token reads. Smaller tensors and MXFP8 tensors are left alone. Restart to apply.")
             // The state/activation precisions moved back from the right column (owner, session
             // 10): they belong with the other sizing/precision rows.
-            if model.memoryKnobs.state {
+            if knobs.state {
                 pickerRow("Recurrent state", $model.config.run.stateFormat, options: [("fp32", "fp32"), ("bf16", "bf16")])
                     .help("Storage precision of the running requests' recurrent state (serve --state-format). bf16 halves each state's memory; cached states store int8 codes in either format unless Cached state below says exact. Restart to apply.")
                 pickerRow("Cached state", $model.config.run.cachedStates, options: [("int8", "int8"), ("exact", "exact")])
@@ -135,18 +142,21 @@ struct ModelTab: View {
                 Button("Choose…") { chooseLoraDir() }
             }
             .help("A PEFT LoRA adapter (launcher serve --lora, engine 1.8.1), applied at runtime without changing the model's weights. A local folder, or a Hub repository as OWNER/REPO[:FOLDER] — the app fetches a Hub adapter into its cache before starting, and a complete download works offline. Choose… picks a local folder. Blank serves the model unadapted. Restart to apply.")
-            if model.memoryKnobs.ple {
+            if knobs.ple {
                 LabeledField("PLE memory", $model.config.run.pleMemory, width: 120, prompt: "e.g. 2G")
                     .help("RAM held for the PLE n-gram table of a model that has one (Qwen3.8-Flash-Next, Qwen4-35B-A3B), e.g. 2G; the rest streams from the SSD. Blank leaves it to the engine, which streams when RAM cannot hold the whole table. Restart to apply.")
                 pickerRow("PLE file cache", $model.config.run.pleFileCache,
                           options: [("auto", "auto"), ("off", "off"), ("on", "on")])
                     .help("Read the streamed PLE table's rows through the macOS file cache, so rows read before — by this server or an earlier one — are copies of their kept pages instead of SSD reads (serve --ple-file-cache). Auto (the engine default since 1.8.1) keeps an MLX checkpoint's table cached on a Mac of 48 GB or more while its file cache is above its floor; on forces it; off reads every row uncached. Restart to apply.")
             }
-            if model.memoryKnobs.expert {
+            if knobs.expert {
                 LabeledField("Expert memory", $model.config.run.expertMemory, width: 120, prompt: "e.g. 16G")
                     .help("RAM slots for the routed experts of a MoE model, e.g. 16G; the others read from the SSD when a token routes them. Blank leaves it to the engine, which loads every expert that fits. Restart to apply.")
+                pickerRow("Expert file cache", $model.config.run.expertFileCache,
+                          options: [("off", "off"), ("on", "on")])
+                    .help("Read the streamed experts a decode step waits for through the macOS file cache while memory pressure is normal (serve --expert-file-cache, engine 1.9.1), so an expert read before is a copy of its kept pages instead of an SSD read; a read that finds no page can take longer. Off (the engine default) reads uncached. Restart to apply.")
             }
-            if model.memoryKnobs.sparseKv {
+            if knobs.sparseKv {
                 LabeledField("Sparse-KV memory", $model.config.run.sparseKvMemory, width: 120, prompt: "e.g. 1200M")
                     .help("RAM cache of the KV blocks this block-sparse model reads from the SSD, e.g. 1200M; never below the engine's floor. Blank keeps the floor. Restart to apply.")
             }

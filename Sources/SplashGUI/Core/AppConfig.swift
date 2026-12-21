@@ -15,6 +15,12 @@ struct RunConfig: Codable, Equatable {
     var maxCacheDisk: String = "10G"
     var languageOnly: Bool = false
     var decodeShare: Double = 0.5
+    // The longest a prompt's prefill runs at once while other requests decode (serve
+    // --decode-gap, engine 1.9.0), whole milliseconds 1–30000; the engine default is 500.
+    // Lower keeps in-flight outputs smoother beside a new prompt's prefill, at the cost of
+    // that prompt's speed. Blank leaves the engine default. Engine-wide like decodeShare,
+    // so it stays here.
+    var decodeGap: String = ""
     var showWebUI: Bool = true
     // Bind every IPv4 interface (0.0.0.0) so other machines on the LAN can connect; off leaves the engine's 127.0.0.1 default.
     var lanAccess: Bool = false
@@ -51,6 +57,11 @@ struct RunConfig: Codable, Equatable {
     // MLX checkpoint's table on a Mac of 48 GB or more while its file cache is above its
     // floor; off elsewhere). Same ple_table gate as pleMemory.
     var pleFileCache: String = "auto"
+    // Read a MoE model's streamed-expert reads through the macOS file cache while memory
+    // pressure is normal (serve --expert-file-cache, engine 1.9.1): "off" / "on", "off" the
+    // engine default — on keeps expert-file pages as reclaimable cache outside --max-memory,
+    // so a recently-read expert costs no SSD read. Same experts gate as expertMemory.
+    var expertFileCache: String = "off"
     // How this model's weights load (serve --weights): "original" as the files store it, "auto"
     // lets the engine Q8_0 the BF16/F16 projections, experts and head. "original" is the engine
     // default, so buildArguments passes the flag only on "auto". A property of the model's files,
@@ -65,9 +76,9 @@ struct RunConfig: Codable, Equatable {
     // Same recurrent-state gate as stateFormat.
     var cachedStates: String = "int8"
     // Activation precision (serve --activations): "" = the engine's per-family default (bf16 for
-    // Inkling-2 and Qwen4-35B-A3B, auto elsewhere — 1.8.0), auto rounds to 8-bit where the GPU
-    // is faster, bf16 keeps bf16 for evaluations/parity. The engine default is a model fact,
-    // so this rides the profile.
+    // Inkling-2, Qwen4-35B-A3B and — since 1.9.1 — Muse Glimmer; auto elsewhere), auto rounds to
+    // 8-bit where the GPU is faster, bf16 keeps bf16 for evaluations/parity. The engine default
+    // is a model fact, so this rides the profile.
     var activations: String = ""
     // Text that closes thinking when thinkingTokenBudget runs out (serve --thinking-end-text),
     // e.g. a sentence turning to the answer then </think>. "" = the chat template's own close.
@@ -151,9 +162,10 @@ struct RunConfig: Codable, Equatable {
     // Grace for running requests on stop (serve --shutdown-timeout; seconds or s, max 15; 0/off
     // ends at once). Blank = engine default (5s).
     var shutdownTimeout: String = ""
-    // Requests admitted at once, running or waiting; more get 503 (serve --queue-size). Blank = 32.
+    // Requests admitted at once, running or waiting; more get 503 (serve --queue-size). Blank =
+    // the engine default since 1.9.1: Auto — twice maxConcurrentRequests, at least 32.
     var queueSize: String = ""
-    // Requests the engine runs at once, 1–8 (serve --max-concurrent-requests). Blank = 4.
+    // Requests the engine runs at once, 1–64 since engine 1.9.1 (was 1–8). Blank = 4.
     var maxConcurrentRequests: String = ""
     // Prefill on the GPU alone (serve --disable-ane). Acts on dense models' long prompts only;
     // inert elsewhere. The engine refuses it together with recalibrateANE.
@@ -179,11 +191,11 @@ struct RunConfig: Codable, Equatable {
         case modelID, port, auto, maxContext, maxMemory, kvFormat, maxCacheDisk
         case languageOnly, decodeShare, showWebUI, lanAccess, defaultReasoningEffort
         case idleRelease, persistentCache, offline, thinkingTokenBudget, verifyRowsAll
-        case servedModelName, pleMemory, expertMemory, sparseKvMemory, pleFileCache
+        case servedModelName, pleMemory, expertMemory, sparseKvMemory, pleFileCache, expertFileCache
         case allowedHosts, allowedOrigins, apiKey, maxCacheDiskWrites, cacheDir, cacheHistorySpacing
         case samplingDefaults, reasoningEffortOverride, chatTemplateFile
         case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout
-        case queueSize, maxConcurrentRequests, disableANE, recalibrateANE, allowIdleSleep, gpuShare
+        case decodeGap, queueSize, maxConcurrentRequests, disableANE, recalibrateANE, allowIdleSleep, gpuShare
         case weights, stateFormat, cachedStates, activations, thinkingEndText
         case strictThinking, loopAdapter, loraDir
         case schemaVersion
@@ -217,6 +229,8 @@ struct RunConfig: Codable, Equatable {
         sparseKvMemory = try c.decodeIfPresent(String.self, forKey: .sparseKvMemory) ?? d.sparseKvMemory
         pleFileCache = try decodeMode(c, .pleFileCache, legacyTrue: "on", legacyFalse: "auto",
                                       fallback: d.pleFileCache)
+        expertFileCache = try c.decodeIfPresent(String.self, forKey: .expertFileCache)
+            ?? d.expertFileCache
         allowedHosts = try c.decodeIfPresent([String].self, forKey: .allowedHosts) ?? d.allowedHosts
         allowedOrigins = try c.decodeIfPresent([String].self, forKey: .allowedOrigins) ?? d.allowedOrigins
         apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? d.apiKey
@@ -236,6 +250,7 @@ struct RunConfig: Codable, Equatable {
         queueSize = try c.decodeIfPresent(String.self, forKey: .queueSize) ?? d.queueSize
         maxConcurrentRequests = try c.decodeIfPresent(String.self, forKey: .maxConcurrentRequests)
             ?? d.maxConcurrentRequests
+        decodeGap = try c.decodeIfPresent(String.self, forKey: .decodeGap) ?? d.decodeGap
         disableANE = try c.decodeIfPresent(Bool.self, forKey: .disableANE) ?? d.disableANE
         recalibrateANE = try c.decodeIfPresent(Bool.self, forKey: .recalibrateANE) ?? d.recalibrateANE
         allowIdleSleep = try c.decodeIfPresent(Bool.self, forKey: .allowIdleSleep) ?? d.allowIdleSleep
@@ -297,14 +312,17 @@ struct RunConfig: Codable, Equatable {
     // joins the ple gate, and a stale nvfp4 kv-format resets to Auto for a family that was never
     // trained with it (the engine's own refusal names the families that take it). Schema 14
     // (engine 1.8.1): the two cleared fields became mode strings, so they reset to their own
-    // defaults ("auto" / "off") rather than riding a stale mode.
+    // defaults ("auto" / "off") rather than riding a stale mode. Schema 15 (engine 1.9.1):
+    // expertFileCache joins the expert gate, and a stale q4_gs32_zpf16 kv-format resets to Auto
+    // for a family that was never trained with it.
     mutating func clearingUnsupportedMemoryKnobs(forModelID id: String) {
         let k = CatalogModel.memoryKnobs(forID: id)
         if !k.ple { pleMemory = ""; pleFileCache = "auto" }
-        if !k.expert { expertMemory = "" }
+        if !k.expert { expertMemory = ""; expertFileCache = "off" }
         if !k.sparseKv { sparseKvMemory = "" }
         if !k.state { stateFormat = "fp32"; cachedStates = "int8" }
         if !k.nvfp4, kvFormat == "nvfp4" { kvFormat = "auto" }
+        if !k.q4, kvFormat == "q4_gs32_zpf16" { kvFormat = "auto" }
         let caps = CatalogModel.capabilityFlags(forModelID: id)
         if !caps.strictThinking { strictThinking = "off" }
         if !caps.loops { loopAdapter = "" }
@@ -397,6 +415,7 @@ struct ModelProfile: Codable, Equatable {
     var expertMemory: String = ""
     var sparseKvMemory: String = ""
     var pleFileCache: String = "auto"
+    var expertFileCache: String = "off"
     var thinkingTokenBudget: String = ""
     var verifyRowsAll: Bool = false
     // Schema-10 model-shape fields (see RunConfig for what each flag means): how the weights
@@ -421,7 +440,7 @@ struct ModelProfile: Codable, Equatable {
          maxMemory: String, kvFormat: String, languageOnly: Bool,
          servedModelName: String,
          pleMemory: String, expertMemory: String, sparseKvMemory: String,
-         pleFileCache: String,
+         pleFileCache: String, expertFileCache: String,
          thinkingTokenBudget: String, verifyRowsAll: Bool,
          weights: String, stateFormat: String, cachedStates: String,
          activations: String, thinkingEndText: String,
@@ -437,6 +456,7 @@ struct ModelProfile: Codable, Equatable {
         self.expertMemory = expertMemory
         self.sparseKvMemory = sparseKvMemory
         self.pleFileCache = pleFileCache
+        self.expertFileCache = expertFileCache
         self.thinkingTokenBudget = thinkingTokenBudget
         self.verifyRowsAll = verifyRowsAll
         self.weights = weights
@@ -452,7 +472,7 @@ struct ModelProfile: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case sampling, auto, maxContext, maxMemory, kvFormat, languageOnly
         case servedModelName
-        case pleMemory, expertMemory, sparseKvMemory, pleFileCache, thinkingTokenBudget, verifyRowsAll
+        case pleMemory, expertMemory, sparseKvMemory, pleFileCache, expertFileCache, thinkingTokenBudget, verifyRowsAll
         case weights, stateFormat, cachedStates, activations, thinkingEndText
         case strictThinking, loopAdapter, loraDir
     }
@@ -472,6 +492,8 @@ struct ModelProfile: Codable, Equatable {
         sparseKvMemory = try c.decodeIfPresent(String.self, forKey: .sparseKvMemory) ?? d.sparseKvMemory
         pleFileCache = try decodeMode(c, .pleFileCache, legacyTrue: "on", legacyFalse: "auto",
                                       fallback: d.pleFileCache)
+        expertFileCache = try c.decodeIfPresent(String.self, forKey: .expertFileCache)
+            ?? d.expertFileCache
         thinkingTokenBudget = try c.decodeIfPresent(String.self, forKey: .thinkingTokenBudget) ?? d.thinkingTokenBudget
         verifyRowsAll = try c.decodeIfPresent(Bool.self, forKey: .verifyRowsAll) ?? d.verifyRowsAll
         weights = try c.decodeIfPresent(String.self, forKey: .weights) ?? d.weights
@@ -496,6 +518,7 @@ struct ModelProfile: Codable, Equatable {
                      expertMemory: config.run.expertMemory,
                      sparseKvMemory: config.run.sparseKvMemory,
                      pleFileCache: config.run.pleFileCache,
+                     expertFileCache: config.run.expertFileCache,
                      thinkingTokenBudget: config.run.thinkingTokenBudget,
                      verifyRowsAll: config.run.verifyRowsAll,
                      weights: config.run.weights,
@@ -759,6 +782,7 @@ struct AppConfig: Codable, Equatable {
         run.expertMemory = profile.expertMemory
         run.sparseKvMemory = profile.sparseKvMemory
         run.pleFileCache = profile.pleFileCache
+        run.expertFileCache = profile.expertFileCache
         run.thinkingTokenBudget = profile.thinkingTokenBudget
         run.verifyRowsAll = profile.verifyRowsAll
         run.weights = profile.weights
@@ -829,6 +853,10 @@ struct CatalogModel: Identifiable, Equatable {
     // The engine's families report carries it as each family's kv_formats list since 1.8.0;
     // the harness drift-guard checks this curated fact against it when the engine reports it.
     var supportsNvfp4: Bool = false
+    // The family takes --kv-format q4_gs32_zpf16 (Muse Glimmer alone at the 1.9.1 pin — the 4-bit
+    // KV its attention was trained with, sliding windows staying bf16). Same kv_formats source
+    // and drift-guard treatment as supportsNvfp4.
+    var supportsQ4Kv: Bool = false
     // The family has a recurrent (GDN) state — the engine's recurrent_state fact — which
     // --state-format and --cached-states act on. The harness drift-guard checks it against
     // `splash families` like the three above.
@@ -847,13 +875,13 @@ struct CatalogModel: Identifiable, Equatable {
     // and its family is known. No engine installed: catalog rows fall back to their curated facts
     // (harness-asserted equal to the engine's), and an unknown typed ID still shows all knobs.
     // Cached per model ID on the engine-version key (same pattern as EngineFacts.families):
-    // ModelTab's body reads memoryKnobs four times per render, and each call would otherwise
-    // re-read the model's model.json from disk. The engine-version key is not the whole story:
+    // callers would otherwise re-read the model's model.json from disk on every call. The
+    // engine-version key is not the whole story:
     // a model's install state changes without the version changing — a download that just
     // finished makes installedFamily resolve for it — so AppModel clears the cache at download
     // completion (invalidateKnobsCache). The harness resets nothing (fresh process per run).
     // Internal (not private) so the harness can assert on the entries.
-    static var knobsCache: (key: String, values: [String: (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool, nvfp4: Bool)])?
+    static var knobsCache: (key: String, values: [String: EngineFacts.Knobs])?
 
     // Schema-11 capability facts, resolved and cached like the knobs above (same invalidation):
     // ModelTab's body reads them per render, and each call would otherwise re-read model.json.
@@ -861,7 +889,7 @@ struct CatalogModel: Identifiable, Equatable {
 
     static func invalidateKnobsCache() { knobsCache = nil; capsCache = nil }
 
-    static func memoryKnobs(forID id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool, nvfp4: Bool) {
+    static func memoryKnobs(forID id: String) -> EngineFacts.Knobs {
         let key = EngineInstaller.currentReleaseVersion() ?? "?"
         var cached = knobsCache
         if cached?.key != key { cached = (key, [:]) }
@@ -872,7 +900,7 @@ struct CatalogModel: Identifiable, Equatable {
         return result
     }
 
-    private static func computeMemoryKnobs(forID id: String) -> (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool, nvfp4: Bool) {
+    private static func computeMemoryKnobs(forID id: String) -> EngineFacts.Knobs {
         let facts = EngineFacts.families()
         if let family = EngineFacts.installedFamily(forModelID: id), let knobs = facts[family] {
             return knobs
@@ -880,9 +908,9 @@ struct CatalogModel: Identifiable, Equatable {
         if let e = catalog.first(where: { $0.id == id }) {
             return facts[e.family] ?? (e.supportsPleMemory, e.supportsExpertMemory,
                                        e.supportsSparseKvMemory, e.supportsRecurrentState,
-                                       e.supportsNvfp4)
+                                       e.supportsNvfp4, e.supportsQ4Kv)
         }
-        return (true, true, true, true, true)
+        return (true, true, true, true, true, true)
     }
 
     // The two engine-1.7.8 options' family facts, which the engine's families command does not
@@ -960,7 +988,7 @@ struct CatalogModel: Identifiable, Equatable {
     }
 
     // The catalog IS Splash's own suggested list (install/suggested-models.tsv as shipped by
-    // engine 1.7.8): same order (best first), same facts. The note line carries the tsv's
+    // engine 1.9.1): same order (best first), same facts. The note line carries the tsv's
     // MEMORY / SIZE / ABOUT columns verbatim in meaning — SIZE is the vendor's download figure
     // including the vision projector and DFlash2 draft (the auto-profile's weight basis), and
     // MEMORY feeds fitsThisMac directly, so note and the too-large warning agree by
@@ -980,6 +1008,11 @@ struct CatalogModel: Identifiable, Equatable {
                      approxBytes: 33_000_000_000, memoryGB: 24,
                      supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
                      supportsNvfp4: true, supportsRecurrentState: true, family: "Qwen4-35B-A3B"),
+        CatalogModel(id: "unsloth/Qwen4-35B-A3B-GGUF:UD-Q2_K_XL", label: "Qwen4-35B-A3B Q2_K_XL",
+                     note: "for 16 GB Macs · 29 GB download · Newest, 1M-token context",
+                     approxBytes: 29_000_000_000, memoryGB: 16,
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsSparseKvMemory: true,
+                     supportsNvfp4: true, supportsRecurrentState: true, family: "Qwen4-35B-A3B"),
         CatalogModel(id: "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M", label: "Qwen3.6-35B-A3B Q4_K_M",
                      note: "for 36 GB Macs · 24 GB download · Fast all-rounder",
                      approxBytes: 24_000_000_000, memoryGB: 36, supportsExpertMemory: true,
@@ -989,8 +1022,8 @@ struct CatalogModel: Identifiable, Equatable {
                      approxBytes: 21_000_000_000, memoryGB: 36, supportsExpertMemory: true,
                      supportsRecurrentState: true, family: "Qwen3.6-35B-A3B"),
         CatalogModel(id: "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q2_K_XL", label: "Qwen3.6-35B-A3B Q2_K_XL",
-                     note: "for 24 GB Macs · 14 GB download · Fast all-rounder",
-                     approxBytes: 14_000_000_000, memoryGB: 24, supportsExpertMemory: true,
+                     note: "for 16 GB Macs · 14 GB download · Fast all-rounder",
+                     approxBytes: 14_000_000_000, memoryGB: 16, supportsExpertMemory: true,
                      supportsRecurrentState: true, family: "Qwen3.6-35B-A3B"),
         CatalogModel(id: "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", label: "Qwen3.8-27B Q4_K_M",
                      note: "for 36 GB Macs · 21 GB download · Strongest at this size, slower",
@@ -1006,6 +1039,14 @@ struct CatalogModel: Identifiable, Equatable {
                      targetFile: "Qwen3.8-27B-UD-IQ3_XXS.gguf",
                      sha256: "c0b7c3038681ed2e3040456c1dd45f9858b6c2290bed172c70388a94874f3eee",
                      qwen27BArch: true, supportsRecurrentState: true, family: "Qwen3.8-27B"),
+        CatalogModel(id: "meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K", label: "Muse-Glimmer-1.5-30B INT4-Q4_K",
+                     note: "for 36 GB Macs · 23 GB download · Images, 1M-token context",
+                     approxBytes: 23_000_000_000, memoryGB: 36, supportsQ4Kv: true,
+                     family: "Muse-Glimmer-1.5-30B"),
+        CatalogModel(id: "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit", label: "Muse-Glimmer-1.5-30B MLX 4-bit",
+                     note: "for 36 GB Macs · 25 GB download · Images, 1M-token context",
+                     approxBytes: 25_000_000_000, memoryGB: 36, supportsQ4Kv: true,
+                     family: "Muse-Glimmer-1.5-30B"),
         CatalogModel(id: "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_S", label: "Qwen3.8-Flash-Next IQ3_S",
                      note: "for 96 GB Macs · 86 GB download · Most capable",
                      approxBytes: 86_000_000_000, memoryGB: 96,
@@ -1040,6 +1081,10 @@ struct CatalogModel: Identifiable, Equatable {
         CatalogModel(id: "unsloth/Inkling-2-Mini-GGUF:UD-IQ3_XXS", label: "Inkling-2-Mini IQ3_XXS",
                      note: "for 24 GB Macs · 13 GB download · Agentic all-rounder",
                      approxBytes: 13_000_000_000, memoryGB: 24, supportsExpertMemory: true,
+                     family: "Inkling-2-Mini"),
+        CatalogModel(id: "unsloth/Inkling-2-Mini-GGUF:UD-Q2_K_XL", label: "Inkling-2-Mini Q2_K_XL",
+                     note: "for 16 GB Macs · 11 GB download · Agentic all-rounder",
+                     approxBytes: 11_000_000_000, memoryGB: 16, supportsExpertMemory: true,
                      family: "Inkling-2-Mini"),
         CatalogModel(id: "unsloth/Ornith-1.5-122B-GGUF:UD-Q4_K_XL", label: "Ornith-1.5-122B Q4_K_XL",
                      note: "for 128 GB Macs · 82 GB download · Largest model",
@@ -1255,6 +1300,13 @@ final class ConfigStore {
             // the modes and back-fills the new fields, so this step only records that a ≥14
             // build has seen the config.
             cfg.run.schemaVersion = 14
+        }
+        if (cfg.run.schemaVersion ?? 1) < 15 {
+            // Engine 1.9.1: --decode-gap joins as a global numeric field and --expert-file-cache
+            // as a per-model mode beside pleFileCache, plus the q4_gs32_zpf16 kv choice. All
+            // additive with the engine's own defaults (blank / "off" / none), which the tolerant
+            // decoder back-fills, so this step only records that a ≥15 build has seen the config.
+            cfg.run.schemaVersion = 15
         }
     }
 

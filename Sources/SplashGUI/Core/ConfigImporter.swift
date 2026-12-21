@@ -77,13 +77,17 @@ struct StockImport {
                 } else { skipped.append("\(flag) \(value) - not a port") }
             case "--max-context": out.run.maxContext = value; typedServe = true; changes.append("max context → \(value)")
             case "--max-memory": out.run.maxMemory = value; typedServe = true; changes.append("max memory → \(value)")
-            case "--kv-format" where value == "bf16" || value == "int8" || value == "nvfp4":
+            case "--kv-format" where value == "bf16" || value == "int8" || value == "nvfp4" || value == "q4_gs32_zpf16":
                 out.run.kvFormat = value; typedServe = true; changes.append("KV format → \(value)")
             case "--max-cache-disk": out.run.maxCacheDisk = value; typedServe = true; changes.append("SSD cache → \(value)")
             case "--language-only" where value == "true": out.run.languageOnly = true; changes.append("language only on")
             case "--decode-share":
                 if let d = Double(value) { out.run.decodeShare = d; changes.append("decode share → \(value)") }
                 else { skipped.append("\(flag) \(value) - not a number") }
+            case "--decode-gap":
+                if let g = Int(value), (1...30000).contains(g) {
+                    out.run.decodeGap = value; changes.append("decode gap → \(value)")
+                } else { skipped.append("\(flag) \(value) - not a decode gap (whole ms, 1-30000)") }
             case "--host" where value == "0.0.0.0": out.run.lanAccess = true; changes.append("serve on LAN")
             case "--default-reasoning-effort":
                 out.run.defaultReasoningEffort = value
@@ -113,6 +117,9 @@ struct StockImport {
             case "--ple-file-cache" where value == "auto":
                 out.run.pleFileCache = "auto"; changes.append("PLE file cache auto")
             case "--expert-memory": out.run.expertMemory = value; changes.append("expert memory → \(value)")
+            // Engine 1.9.1 made this an off/on mode; stock's older boolean spellings map onto it.
+            case "--expert-file-cache" where value == "true" || value == "on":
+                out.run.expertFileCache = "on"; changes.append("expert file cache on")
             case "--sparse-kv-memory": out.run.sparseKvMemory = value; changes.append("sparse-KV memory → \(value)")
             case "--no-webui" where value == "true": out.run.showWebUI = false; changes.append("built-in web chat off")
             // Engine-wide network/cache flags surfaced by the Serve tab (schema 9). The list
@@ -223,6 +230,7 @@ struct StockImport {
             || out.run.pleMemory != base.run.pleMemory
             || out.run.pleFileCache != base.run.pleFileCache
             || out.run.expertMemory != base.run.expertMemory
+            || out.run.expertFileCache != base.run.expertFileCache
             || out.run.sparseKvMemory != base.run.sparseKvMemory
             || out.run.thinkingTokenBudget != base.run.thinkingTokenBudget
             || out.run.verifyRowsAll != base.run.verifyRowsAll

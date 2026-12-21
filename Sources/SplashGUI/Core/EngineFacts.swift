@@ -15,8 +15,9 @@ enum EngineFacts {
     // --cached-states act on (serve_options.py needs=). `nvfp4` = the family takes
     // --kv-format nvfp4 (the 4-bit KV it was trained with), reported as the family's
     // kv_formats list since engine 1.8.0 — an older engine's report lacks the key and
-    // reads false, which is right: that engine refuses the value.
-    typealias Knobs = (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool, nvfp4: Bool)
+    // reads false, which is right: that engine refuses the value. `q4` = the same for
+    // q4_gs32_zpf16, Muse Glimmer's trained 4-bit KV, a choice since engine 1.9.1.
+    typealias Knobs = (ple: Bool, expert: Bool, sparseKv: Bool, state: Bool, nvfp4: Bool, q4: Bool)
 
     private static let fm = FileManager.default
 
@@ -62,7 +63,8 @@ enum EngineFacts {
                               expert: f["experts"] as? Bool ?? false,
                               sparseKv: f["sparse_kv"] as? Bool ?? false,
                               state: f["recurrent_state"] as? Bool ?? false,
-                              nvfp4: kvFormats.contains("nvfp4"))
+                              nvfp4: kvFormats.contains("nvfp4"),
+                              q4: kvFormats.contains("q4_gs32_zpf16"))
         }
         return result
     }
