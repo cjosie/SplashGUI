@@ -17,7 +17,7 @@ func snap(_ v: Double, range: ClosedRange<Double>, step: Double = 0) -> Double {
 }
 
 // While Auto is on, a size field shows Auto's value and swallows edits (the field is
-// disabled — the binding just keeps the typed value untouched underneath). Shared by the
+// disabled -- the binding just keeps the typed value untouched underneath). Shared by the
 // Model tab (context, memory) and the Engine tab (cache size).
 func autoAwareText(_ typed: Binding<String>, _ autoValue: String, auto: Bool) -> Binding<String> {
     Binding(
@@ -48,7 +48,7 @@ struct SettingsPage<Content: View>: View {
         }
         // NSHostingView never resigns the field editor when a click lands on a non-control
         // area, so a focused field's ring stayed lit after clicking elsewhere. A tap that no
-        // control consumed (fields, buttons and toggles eat their own clicks) ends editing —
+        // control consumed (fields, buttons and toggles eat their own clicks) ends editing --
         // matching AppKit: empty space deselects, clicking another control behaves natively.
         .onTapGesture {
             NSApp.keyWindow?.makeFirstResponder(nil)
@@ -57,8 +57,8 @@ struct SettingsPage<Content: View>: View {
 }
 
 // An editable list of strings (host names, origins, NAME=VALUE sampling defaults): one row per
-// entry with a remove control, plus Add. Empty rows are harmless — the launch path trims and
-// drops them — so the editor does not fight the user mid-keystroke. The placeholder is prefixed
+// entry with a remove control, plus Add. Empty rows are harmless -- the launch path trims and
+// drops them -- so the editor does not fight the user mid-keystroke. The placeholder is prefixed
 // with "e.g." so an added-but-empty row reads as a hint, not a stored value.
 struct StringListEditor: View {
     let title: String
@@ -76,7 +76,7 @@ struct StringListEditor: View {
             }
             // Index-keyed on purpose: the rows carry no per-row @State, and a UUID-wrapper
             // synced from [String] in both directions would fight the text field mid-keystroke
-            // when values change externally (import, reset) — not worth it for a 2–4 row list.
+            // when values change externally (import, reset) -- not worth it for a 2–4 row list.
             ForEach(values.indices, id: \.self) { i in
                 HStack(spacing: 6) {
                     TextField(prompt, text: $values[i])

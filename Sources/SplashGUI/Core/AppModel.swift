@@ -7,7 +7,7 @@ enum ServerPhase: Equatable {
     case ready
     case stopping
     case exited(String)
-    // A start was attempted and could not complete — the engine died before becoming
+    // A start was attempted and could not complete -- the engine died before becoming
     // ready, or launch was refused (port taken, install failed, validation). The string
     // is the reason: the footer reads "Failed: <why>" and the toolbar slot goes red
     // (owner, session 9). Distinct from .stopped, which reads as a clean user stop.
@@ -85,7 +85,7 @@ final class AppModel: ObservableObject {
     @Published var loadStage: String = ""
     @Published var currentStage: SampleStage?
     // Last non-zero context gauge reading, kept so the toolbar bar doesn't reset to 0 when
-    // the model is idle — the gauge only updates while requests run, so it holds the last
+    // the model is idle -- the gauge only updates while requests run, so it holds the last
     // real value until the next one arrives.
     @Published var lastContextUsedTokens: Int?
     @Published var lastContextUsedFraction: Double?
@@ -127,7 +127,7 @@ final class AppModel: ObservableObject {
         guard phase == .starting else {
             if loadProgress != nil { loadProgress = nil }
             // Reset the stage alongside the progress: a stale stage string could otherwise
-            // linger past stop() (the renderer gates on .starting, so visibility is a nit —
+            // linger past stop() (the renderer gates on .starting, so visibility is a nit --
             // but the pair should reset together).
             loadStage = ""
             loadStartedAt = nil
@@ -140,7 +140,7 @@ final class AppModel: ObservableObject {
 
         if let layer = preparingLayer(from: lines) {
             // Every catalog model is Qwen3.8-27B-shaped (66 layers). The engine prints the layer
-            // index but not its total, so the fraction is scaled to that depth — a different arch
+            // index but not its total, so the fraction is scaled to that depth -- a different arch
             // would only misshape the progress bar, never the load.
             let frac = min(1.0, Double(layer) / Self.modelLayerCount)
             base = 0.78 + 0.17 * frac
@@ -192,7 +192,7 @@ final class AppModel: ObservableObject {
     // a blob off its .incomplete name when it finishes, so counting only incomplete files drops
     // each finished shard and the bar jumps backward on multi-blob models.
     private func downloadFraction(from lines: [String], since: Date?) async -> Double? {
-        // The engine's own progress line — "Downloading <id>: 22.54 of 32.18 GB (70%)" — is
+        // The engine's own progress line -- "Downloading <id>: 22.54 of 32.18 GB (70%)" -- is
         // authoritative and matches the log tail. Check it first: the "Fetching N file(s), X GB"
         // total can disagree with the real download size (cached files are reused), and the only
         // "%|" tqdm bars in the log can be stale file-count bars from startup ("Fetching 2 files:
@@ -241,7 +241,7 @@ final class AppModel: ObservableObject {
     // The "Fetching N file(s), X GB, from ..." total (hub.py:665), in bytes, or nil when the
     // line carries no GB total. Non-GB units are skipped (nil) rather than guessed at. Internal
     // so the harness can pin the format: the unit token must be read after skipping the space
-    // between the number and "GB" — reading letters straight off the digits reads "" on the
+    // between the number and "GB" -- reading letters straight off the digits reads "" on the
     // real line and silently disables the fallback this feeds.
     nonisolated static func fetchTotalBytes(from line: String) -> Double? {
         guard let r = line.range(of: "file(s), ") else { return nil }
@@ -280,7 +280,7 @@ final class AppModel: ObservableObject {
     }
 
     // The running server's memory footprint. Views read this per render (Status tab), so it
-    // returns a cached value — refreshed off-main on a dedicated ~5 s countdown in the poll —
+    // returns a cached value -- refreshed off-main on a dedicated ~5 s countdown in the poll --
     // rather than re-running the kern.proc sysctl walk on every frame. nil while no instance.
     var modelFootprint: Int? {
         guard status?.instancePID != nil else { return nil }
@@ -320,7 +320,7 @@ final class AppModel: ObservableObject {
     }
 
     // Session peaks for the tok/s cards: stored scalars updated per poll, NOT maxima over
-    // `history` — history is an 8-minute ring (480 × 1 s ticks), so computing "session" maxima
+    // `history` -- history is an 8-minute ring (480 × 1 s ticks), so computing "session" maxima
     // from it made the displayed peak silently decay as samples evicted (known-issues.md).
     // Reset at each start(); they live until the next engine run or app quit.
     @Published var prefillTpsSessionMax: Double?
@@ -356,7 +356,7 @@ final class AppModel: ObservableObject {
     }
 
     // Re-mirror all five field names after a bulk rewrite (card reset, thinking-off set, model
-    // switch). User-initiated paths only — never at launch.
+    // switch). User-initiated paths only -- never at launch.
     func syncSamplingDefaults() {
         setSamplingDefault("temperature", String(config.sampling.temperature))
         setSamplingDefault("top_p", String(config.sampling.topP))
@@ -406,7 +406,7 @@ final class AppModel: ObservableObject {
     private var hfCacheCountdown = 0
     // The server footprint, cached so per-render reads don't each re-run the kern.proc sysctl
     // walk; refreshed off-main on its own ~5 s countdown (a live gauge, not a 15-tick cache).
-    // @Published (like hfCacheBytes) because modelFootprint is a computed accessor — the
+    // @Published (like hfCacheBytes) because modelFootprint is a computed accessor -- the
     // wrapper is what fires objectWillChange when the cache refreshes.
     @Published private var modelFootprintCache: Int?
     private var footprintCountdown = 0
@@ -421,7 +421,7 @@ final class AppModel: ObservableObject {
     @Published var launchedLoggingEnabled = false
 
     // Pure fronting rule: front only when logging is on AND the app is launching the serve
-    // itself onto a picked free internal port. An adopted external serve never gets fronted —
+    // itself onto a picked free internal port. An adopted external serve never gets fronted --
     // its port is already bound by someone else.
     nonisolated static func frontingPlan(enabled: Bool, adopted: Bool, pickedInternalPort: Int?)
         -> (front: Bool, enginePort: Int?) {
@@ -434,7 +434,7 @@ final class AppModel: ObservableObject {
         configLoadError = ConfigStore.shared.lastLoadError
         // Warm the `splash families` cache off-main at launch. ModelTab's body reads it
         // (per-model memory knobs), and families() shells the engine synchronously with a 10 s
-        // timeout + 2 s grace — a hung engine binary would freeze the main thread ~12 s on first
+        // timeout + 2 s grace -- a hung engine binary would freeze the main thread ~12 s on first
         // ModelTab render. Doing it here means the render hits a warm cache.
         Task.detached { _ = EngineFacts.families() }
         logTimer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
@@ -452,7 +452,7 @@ final class AppModel: ObservableObject {
             // Synchronous, like the engine kill below: a Task posted here may never run
             // before the process exits, which would orphan macmon (and its retry loop
             // could relaunch it after quit). The debounced config save is flushed here for
-            // the same reason — the 0.5 s saveTask may never fire before exit.
+            // the same reason -- the 0.5 s saveTask may never fire before exit.
             MainActor.assumeIsolated {
                 self?.hardware.stop()
                 self?.taskbar.destroy()
@@ -461,9 +461,9 @@ final class AppModel: ObservableObject {
             }
             if let pid = AppModel.serverKillPID {
                 // The grace is derived from the launched --shutdown-timeout, like every other
-                // kill path — a fixed 1.2 s cut a 15 s-drain engine short on quit. The read
+                // kill path -- a fixed 1.2 s cut a 15 s-drain engine short on quit. The read
                 // hops through assumeIsolated: 'server' is main-actor state and this closure
-                // is Sendable — the notification arrives on the main thread, as the
+                // is Sendable -- the notification arrives on the main thread, as the
                 // hardware/save block above already assumes.
                 let graceTicks = MainActor.assumeIsolated {
                     Int((self?.server.killGraceInterval ?? 8.0) * 10)
@@ -486,7 +486,7 @@ final class AppModel: ObservableObject {
         refreshModelSizeCache()
         // Retention sweep on launch; day-file names older than the window are deleted. Never
         // under SPLASHGUI_TEST: the harness constructs AppModel against the live config, and a
-        // test-run purge of the REAL log dirs is a data-loss footgun — a mutated cutoff once
+        // test-run purge of the REAL log dirs is a data-loss footgun -- a mutated cutoff once
         // ate a user's session logs that way (2026-12-07).
         if ProcessInfo.processInfo.environment["SPLASHGUI_TEST"] == nil {
             SessionLog.purge(dir: sessionLog.dir, retentionDays: config.loggingRetentionDays)
@@ -494,7 +494,7 @@ final class AppModel: ObservableObject {
         }
 
         // A saved "enabled" means the user already consented; start() resolves only and can
-        // never download — if macmon vanished since, the card falls back to its prompt.
+        // never download -- if macmon vanished since, the card falls back to its prompt.
         if config.hardwareStatsEnabled { hardware.start() }
         // Seed the HF cache size at launch (owner): the status poll that keeps it fresh only
         // runs while serving, so without this the disk bar's models segment stayed empty until
@@ -505,7 +505,7 @@ final class AppModel: ObservableObject {
             }.value
             self.hfCacheBytes = bytes
         }
-        // The widget is display-only, so a saved "enabled" just re-shows it — no consent gate.
+        // The widget is display-only, so a saved "enabled" just re-shows it -- no consent gate.
         if config.taskbarEnabled { taskbar.applyEnabled() }
 
         engineVersion = engine.installedVersion
@@ -549,7 +549,7 @@ final class AppModel: ObservableObject {
     }
 
     // Global update-flow watcher (owner backlog, session 20): progress visibility, the restart
-    // prompt, and the install-failure alert must not depend on the ⚙, pane being open — the
+    // prompt, and the install-failure alert must not depend on the ⚙, pane being open -- the
     // menu-bar path used to download invisibly and never ask to restart. One observer drives
     // the HUD panel, the restart prompt, and the failure alert from every entry point.
     private func handleUpdateStep(_ step: AppUpdater.Step) {
@@ -573,7 +573,7 @@ final class AppModel: ObservableObject {
         case .failed(let message):
             updateHUD?.hide()
             // A check failure already pops its own alert (presentUpdateCheckResult); only an
-            // INSTALL failure needs one here — the menu-bar path has no other surface, and
+            // INSTALL failure needs one here -- the menu-bar path has no other surface, and
             // the ⚙, pane's inline red text is easy to miss behind the modal flow.
             if !testMode && (prev == .downloading || prev == .verifying || prev == .staging || prev == .installing) {
                 let alert = NSAlert()
@@ -612,7 +612,7 @@ final class AppModel: ObservableObject {
             }
         }
         // No known pattern: surface the engine's own last error-ish line (a traceback's
-        // final line, an "Error:" line) — the reason is usually one line away instead of
+        // final line, an "Error:" line) -- the reason is usually one line away instead of
         // a bare "exited before becoming ready".
         if let err = Self.lastErrorLine(from: lines) {
             return "splash exited before becoming ready: \(err)"
@@ -621,7 +621,7 @@ final class AppModel: ObservableObject {
     }
 
     // The engine's own last error-ish line, newest first: a traceback's final line, an
-    // "Error:"/"FAILED" line — what the failure reason rides on when no known pattern
+    // "Error:"/"FAILED" line -- what the failure reason rides on when no known pattern
     // matches. Progress noise (download percentages, tqdm bars) carries none of these
     // markers. Pure + internal so the harness can pin it.
     nonisolated static func lastErrorLine(from lines: [String]) -> String? {
@@ -683,7 +683,7 @@ final class AppModel: ObservableObject {
         return e
     }
 
-    // Add or update the saved entry for an ID — a duplicate ID updates in place and keeps its
+    // Add or update the saved entry for an ID -- a duplicate ID updates in place and keeps its
     // position. False when the engine would refuse the ID as no model ID at all.
     @discardableResult
     func saveModel(id: String, label: String, path: String = "", mmproj: String = "") -> Bool {
@@ -718,7 +718,7 @@ final class AppModel: ObservableObject {
 
     var stockSplashAvailable: Bool { Self.stockSplash != nil }
 
-    // The merge importStockSplash would do, run without saving — what the confirm sheet lists.
+    // The merge importStockSplash would do, run without saving -- what the confirm sheet lists.
     func previewStockImport() -> StockImport? {
         guard let stock = Self.stockSplash else { return nil }
         return StockImport.apply(stock, to: config)
@@ -768,8 +768,8 @@ final class AppModel: ObservableObject {
         refreshModelSizeCache()
     }
 
-    // A model with no saved profile starts on its own card — card sampling, model-default reasoning
-    // effort, auto serve fields — rather than keeping the model you came from.
+    // A model with no saved profile starts on its own card -- card sampling, model-default reasoning
+    // effort, auto serve fields -- rather than keeping the model you came from.
     private func applyCardProfile() {
         config.apply(profile: catalogEntry?.cardProfile() ?? ModelProfile())
     }
@@ -782,7 +782,7 @@ final class AppModel: ObservableObject {
         syncSamplingDefaults()
     }
 
-    // Reasoning levels this model accepts — its card's list, or every level for a hand-typed ID.
+    // Reasoning levels this model accepts -- its card's list, or every level for a hand-typed ID.
     var supportedEfforts: [String] { catalogEntry?.supportedEfforts ?? CatalogModel.allEfforts }
 
     // The card's non-thinking sampling set, applied only when the user asks for it. Deliberately
@@ -795,7 +795,7 @@ final class AppModel: ObservableObject {
     }
 
     // The context limit to write into client configs: the window Splash actually granted while
-    // the server runs; otherwise the configured/Auto value — the tab flags that as an estimate.
+    // the server runs; otherwise the configured/Auto value -- the tab flags that as an estimate.
     var providerContextTokens: (tokens: Int, estimate: Bool) {
         if phase == .ready, let granted = status?.maxContextTokens { return (granted, false) }
         if config.run.auto {
@@ -880,13 +880,13 @@ final class AppModel: ObservableObject {
 
     // Resolved run profile for the current model, using the catalog weight estimate when the
     // model hasn't downloaded yet. Cheap: weights size is cached, Metal ceiling read once.
-    // Local entries size from their files (and get no Auto profile — the arch gate returns
+    // Local entries size from their files (and get no Auto profile -- the arch gate returns
     // nil for a non-catalog ID and the engine sizes itself).
     var currentAutoProfile: AutoProfile? {
         let id = config.run.modelID
         // autoProfile's arch gate returns nil for every non-catalog / non-qwen27B model, so the
         // local-weights walk (a directory stat) is only worth doing when the profile will
-        // actually use the result — a local entry's ID is non-catalog, so it would otherwise
+        // actually use the result -- a local entry's ID is non-catalog, so it would otherwise
         // stat the dir and throw the bytes away on every Model-tab repaint.
         guard catalogEntry?.qwen27BArch == true else { return nil }
         let weights = localEntry.map { MachineInfo.localWeightsSize(path: $0.path) }
@@ -895,7 +895,7 @@ final class AppModel: ObservableObject {
     }
 
     // What the four Auto-covered fields show while Auto is on: the profile's values, or for a
-    // custom ID the last Splash-granted ones — blank until the first serve fills them.
+    // custom ID the last Splash-granted ones -- blank until the first serve fills them.
     var autoContextText: String {
         if let p = currentAutoProfile { return "\(p.contextTokens / 1024)K" }
         if let g = config.grantedAuto[config.run.modelID] { return "\(g.contextTokens / 1024)K" }
@@ -941,7 +941,7 @@ final class AppModel: ObservableObject {
     }
 
     // M5 guard, run after every suspension point in the start Task: false once stop() has
-    // cancelled it (or a newer start bumped the generation) — the Task bails before it can
+    // cancelled it (or a newer start bumped the generation) -- the Task bails before it can
     // launch. `Task.isCancelled` is read from inside the start Task, so it names that Task.
     private func startStillValid(_ gen: Int) -> Bool {
         guard !Task.isCancelled, gen == startGeneration else {
@@ -952,7 +952,7 @@ final class AppModel: ObservableObject {
     }
 
     // A start that could not complete: the phase carries the reason (footer reads "Failed:
-    // <why>", toolbar slot red — owner, session 9), lastError rides along for any .stopped
+    // <why>", toolbar slot red -- owner, session 9), lastError rides along for any .stopped
     // reader, and the log tail gets a line in SplashServer's note style so the failure
     // survives on disk next to the engine's own output.
     private func startBlocked(_ message: String) {
@@ -964,11 +964,11 @@ final class AppModel: ObservableObject {
     // Which engine build start() installs, as a pure decision: the custom pin applies only
     // in .custom (complete fields install regardless of the update toggle; partial fields keep
     // the pre-picker pinned behavior), .pinned never sees the override fields, and .latest
-    // keeps the installed engine on a failed check — the compiled-in pin would silently
-    // DOWNGRADE — while nothing-installed falls back to the compiled pin.
-    // Only .homebrew adopts `externalVersion` — at ANY version (that is the point: brew can lag
-    // the pin) — and falls back to pinned behavior when brew is absent. .pinned NEVER adopts: it
-    // pulls and uses the managed copy, "what's specified" (owner, session 10 — patch-vs-patch
+    // keeps the installed engine on a failed check -- the compiled-in pin would silently
+    // DOWNGRADE -- while nothing-installed falls back to the compiled pin.
+    // Only .homebrew adopts `externalVersion` -- at ANY version (that is the point: brew can lag
+    // the pin) -- and falls back to pinned behavior when brew is absent. .pinned NEVER adopts: it
+    // pulls and uses the managed copy, "what's specified" (owner, session 10 -- patch-vs-patch
     // testing needs the exact bytes), so start() counts a brew-adapted `current` as not
     // installed for pinned. .latest never adopts either (its promise is the GitHub check): an
     // installed engine at or above the resolved newest simply stays, so an identical brew copy
@@ -1003,7 +1003,7 @@ final class AppModel: ObservableObject {
                 ensure = false
             }
         }
-        // Only .homebrew adopts — pinned pulls the managed copy at every version relationship,
+        // Only .homebrew adopts -- pinned pulls the managed copy at every version relationship,
         // latest's promise is the GitHub check (see the comment above).
         var external = false
         if mode == .homebrew {
@@ -1052,7 +1052,7 @@ final class AppModel: ObservableObject {
                 return
             }
             // Pinned mode wants the managed pin specifically (owner, session 10: "pull and use
-            // what's specified" — patch-vs-patch testing needs the exact bytes): a brew-adapted
+            // what's specified" -- patch-vs-patch testing needs the exact bytes): a brew-adapted
             // `current` never counts as installed for it, so the plan downloads the managed copy.
             let installed = EngineInstaller.isInstalled
                 && !(self.config.engineMode == .pinned && EngineInstaller.currentIsExternal)
@@ -1068,7 +1068,7 @@ final class AppModel: ObservableObject {
                 checkUpdate: self.config.checkEngineUpdate, latest: resolved,
                 pinnedVersion: EngineInstaller.defaultPin.version, externalVersion: externalVersion)
             if !ensure, !external, case .latest = self.config.engineMode {
-                // Both keeps land here; the note says which one actually happened — "unreachable"
+                // Both keeps land here; the note says which one actually happened -- "unreachable"
                 // would be a lie when the check found nothing newer.
                 if let newest = resolved {
                     self.server.note("- engine update check: newest release \(newest.version) is not newer than the installed engine; keeping it")
@@ -1116,7 +1116,7 @@ final class AppModel: ObservableObject {
                                              adopted: false, pickedInternalPort: picked)
                 // The engine's Host allow-list is its bind address plus loopback; a LAN client
                 // reaches this Mac by its LAN address, so name that address explicitly when LAN
-                // serving is on. The user's own allowed-hosts list (Serve tab) always rides —
+                // serving is on. The user's own allowed-hosts list (Serve tab) always rides --
                 // it is how a Docker container reaches the endpoint via host.docker.internal.
                 // Deduped so a hand-added LAN address is not passed twice.
                 var lanHosts: [String] = []
@@ -1133,7 +1133,7 @@ final class AppModel: ObservableObject {
                 guard startStillValid(gen) else { return }
                 // LoRA from Hub (engine 1.8.1): --lora takes a local folder only; a repo
                 // spelling is fetched into the Hub cache first and serve gets the resolved
-                // path. The config keeps the spelling — every start re-resolves, a cache hit
+                // path. The config keeps the spelling -- every start re-resolves, a cache hit
                 // when nothing moved. The note rides AFTER launch: launch() resets the ring
                 // and truncates server.log, and the engine itself never mentions adapters.
                 var loraNote = ""
@@ -1142,7 +1142,7 @@ final class AppModel: ObservableObject {
                     let offlineFlag = self.config.run.offline
                     do {
                         // The fetch is a blocking Process (a fresh download runs for minutes):
-                        // off the main actor, the status poll's pattern — the awaits keep the
+                        // off the main actor, the status poll's pattern -- the awaits keep the
                         // UI live and Stop pressable; a cancelled start still abandons the
                         // warmed cache (session-17 ruling).
                         run.loraDir = try await Task.detached(priority: .utility) {
@@ -1173,7 +1173,7 @@ final class AppModel: ObservableObject {
                         policy: .init(logLocal: true, logLAN: self.config.loggingLanClients),
                         log: self.sessionLog)
                     px.onNote = { [weak self] msg in
-                        // Resolve the server here so no inner closure captures self at all —
+                        // Resolve the server here so no inner closure captures self at all --
                         // a nested weak capture read as an implicit strong one to the compiler.
                         let server = self?.server
                         Task { @MainActor in server?.note(msg) }
@@ -1216,7 +1216,7 @@ final class AppModel: ObservableObject {
         phase = .stopping
         launchedRunConfig = nil
         if adoptedPID != nil {
-            // Adopted servers belong to the user — detach and leave them running.
+            // Adopted servers belong to the user -- detach and leave them running.
             adoptedPID = nil
             AppModel.serverKillPID = nil
             phase = .stopped
@@ -1280,7 +1280,7 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 // A resumed iteration after stop() must not rewrite status, gauges,
                 // effectiveModel, or phase over stop()'s resets: stop() cancels this Task
-                // and bumps startGeneration, so recheck both after every await — the same
+                // and bumps startGeneration, so recheck both after every await -- the same
                 // guard pattern start() uses (startStillValid).
                 let stillValid = { !Task.isCancelled && gen == self.startGeneration }
                 let isReady = await self.client.ready()
@@ -1299,7 +1299,7 @@ final class AppModel: ObservableObject {
                         CatalogModel.invalidateKnobsCache()
                         LocalStatusCache.invalidate()
                     }
-                    // The HF cache walk costs ~18 ms over a few hundred blobs — too much for the
+                    // The HF cache walk costs ~18 ms over a few hundred blobs -- too much for the
                     // main actor once a second. Off-main, on a slow cadence: that cache only
                     // changes when a model is pulled.
                     if self.hfCacheCountdown <= 0 {
@@ -1333,12 +1333,12 @@ final class AppModel: ObservableObject {
                     self.footprintCountdown -= 1
                     if let used = snap?.contextUsedTokens, used > 0 {
                         self.lastContextUsedTokens = used
-                        // Keep the last fraction if this poll lacks one — otherwise the held
+                        // Keep the last fraction if this poll lacks one -- otherwise the held
                         // tokens would render with a zero bar.
                         self.lastContextUsedFraction = snap?.contextUsedFraction ?? self.lastContextUsedFraction
                     }
                     if let model = snap?.instanceModel { self.effectiveModel = model }
-                    // Custom IDs have no app-side profile — remember what Splash granted so the
+                    // Custom IDs have no app-side profile -- remember what Splash granted so the
                     // Auto fields show it on the next launch at once. Only write on change:
                     // every config write rewrites config.json.
                     if self.catalogEntry == nil, self.config.run.auto,
@@ -1370,7 +1370,7 @@ final class AppModel: ObservableObject {
                     let prefillTps = metrics["splash_prefill_tokens_per_second"]
                     self.draftAcceptance = draft
                     let hw = self.hardware.latest
-                    // Fold into the session peaks here, where the samples land — the ring
+                    // Fold into the session peaks here, where the samples land -- the ring
                     // eviction must never take a peak with it.
                     if let v = prefillTps, prefillActive { self.prefillTpsSessionMax = max(v, self.prefillTpsSessionMax ?? v) }
                     if let v = decodeTps, decodeActive { self.decodeTpsSessionMax = max(v, self.decodeTpsSessionMax ?? v) }
@@ -1386,7 +1386,7 @@ final class AppModel: ObservableObject {
                     )
                     self.history.append(sample)
                     if self.history.count > 480 { self.history.removeFirst(self.history.count - 480) }
-                    // The hardware history rides this exact tick — see HardwareSampler.pollDriven.
+                    // The hardware history rides this exact tick -- see HardwareSampler.pollDriven.
                     self.hardware.recordPollTick()
                     self.currentStage = stage
                     // Performance logging rides this poll: the same /status data the Status
@@ -1432,7 +1432,7 @@ final class AppModel: ObservableObject {
                     let alive = self.adoptedPID.map { kill(Int32($0), 0) == 0 } ?? self.server.isRunning
                     if !alive {
                         // The engine died before becoming ready: a failure carrying the
-                        // reason, not a plain stop — the footer reads "Failed: <why>" and
+                        // reason, not a plain stop -- the footer reads "Failed: <why>" and
                         // the toolbar slot goes red (owner, session 9).
                         let why = self.failureHint()
                         self.lastError = why

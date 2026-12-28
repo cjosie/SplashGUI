@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// The Model tab: which model this Mac serves and everything that IS the model — sizing, KV and
+// The Model tab: which model this Mac serves and everything that IS the model -- sizing, KV and
 // state precisions, sampling, reasoning effort, memory knobs, thinking, verification. Tab flow:
 // Engine → Model → Serve → Start (toolbar). Server-wide behavior lives on the Serve tab;
 // engine/SSD/ANE/timing on the Engine tab.
@@ -11,12 +11,12 @@ struct ModelTab: View {
 
     var body: some View {
         // The server controls (Start/Stop, port, chips, context slot) live in the custom
-        // title bar — see ServerToolbarControls in StatusWidgets.swift + RootView.titleBar.
+        // title bar -- see ServerToolbarControls in StatusWidgets.swift + RootView.titleBar.
         SettingsPage {
-            // No card chrome (owner, session 10): the whole tab is one block — the border and
+            // No card chrome (owner, session 10): the whole tab is one block -- the border and
             // title cost ~60 pt of vertical padding and forced the scrollbar at small window
             // sizes. Columns: identity/sizing/precision + run options left; sampling, reasoning
-            // and vision right — how the model thinks and sees, separate from how it runs. The
+            // and vision right -- how the model thinks and sees, separate from how it runs. The
             // stock-Splash import moved to the ⌘, Settings pane (a one-time thing, not a tab fixture).
             HStack(alignment: .top, spacing: 20) {
                 modelColumnLeft
@@ -30,9 +30,9 @@ struct ModelTab: View {
 
     // Left column: the picker, the identity rows, Auto + sizing, KV, weights, the state and
     // activation precisions, and the model-run options (loop adapter, PLE, expert/sparse-KV
-    // memory, verify rows — each gated per model).
+    // memory, verify rows -- each gated per model).
     private var modelColumnLeft: some View {
-        // One read per render — each memoryKnobs call resolves the engine-version key on disk.
+        // One read per render -- each memoryKnobs call resolves the engine-version key on disk.
         let knobs = model.memoryKnobs
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -82,7 +82,7 @@ struct ModelTab: View {
             .help("Size context, memory and KV precision from this Mac's GPU memory ceiling and the selected model's weights, and let the engine size the SSD cache. The greyed fields show what Auto picked; turn it off to use your own values.")
             LabeledField("Max context", autoAwareText($model.config.run.maxContext, model.autoContextText, auto: model.config.run.auto), width: 120)
                 .disabled(model.config.run.auto)
-                .help("Context limit: a number with optional K, e.g. 100K or 131072. Lower frees KV memory. With Auto on, the app sizes it from this Mac's GPU memory and the model's weights, up to 262144 tokens.")
+                .help("Context limit: a number with optional K, e.g. 100K or 131072. Lower frees KV memory. With Auto on, the app sizes it from this Mac's GPU memory and the model's weights, up to the model's native window (Mistral 5 and Qwen4 support up to 1M tokens).")
             LabeledField("Max memory", autoAwareText($model.config.run.maxMemory, model.autoMemoryText, auto: model.config.run.auto), width: 120)
                 .disabled(model.config.run.auto)
                 .help("Cap on Metal allocations, e.g. 28G. Lower it to leave room for other GPU work. With Auto on, the app uses this Mac's GPU memory ceiling: \(MachineInfo.gb(MachineInfo.metalMaxWorkingSet)) here, of \(MachineInfo.gb(MachineInfo.physicalRAM)) physical RAM (recommendedMaxWorkingSetSize).")
@@ -125,7 +125,7 @@ struct ModelTab: View {
                     .help("Storage precision of the SSD-cached recurrent states (serve --cached-states). int8 takes about a quarter of an fp32 state, and a restored state can differ at near ties; exact keeps the Recurrent state format's own, so a restore is bit-for-bit. Restart to apply.")
             }
             pickerRow("Activations", $model.config.run.activations, options: [("engine default", ""), ("auto", "auto"), ("bf16", "bf16")])
-                .help("Activation precision (serve --activations). engine default: the model's own, bf16 for Inkling-2 and Qwen4-35B-A3B, auto for every other model, where auto rounds activations to 8 bits on the GPUs that multiply twice as fast that way (M5 and later). bf16 keeps every activation bf16, for evaluations and bf16 parity. Restart to apply.")
+                .help("Activation precision (serve --activations). engine default: the model's own, bf16 for Inkling-2 since engine 1.9.3 and auto for every other model; auto rounds activations to 8 bits on the GPUs that multiply twice as fast that way (M5 and later). bf16 keeps every activation bf16, for evaluations and bf16 parity. Restart to apply.")
             // The run options moved from the right column (owner, session 10): how the model
             // runs, not how it thinks.
             if model.capabilityFlags.loops {
@@ -141,13 +141,13 @@ struct ModelTab: View {
                 LabeledField("LoRA adapter", $model.config.run.loraDir, width: 220, prompt: "path or owner/repo[:folder]")
                 Button("Choose…") { chooseLoraDir() }
             }
-            .help("A PEFT LoRA adapter (launcher serve --lora, engine 1.8.1), applied at runtime without changing the model's weights. A local folder, or a Hub repository as OWNER/REPO[:FOLDER] — the app fetches a Hub adapter into its cache before starting, and a complete download works offline. Choose… picks a local folder. Blank serves the model unadapted. Restart to apply.")
+            .help("A PEFT LoRA adapter (launcher serve --lora, engine 1.8.1), applied at runtime without changing the model's weights. A local folder, or a Hub repository as OWNER/REPO[:FOLDER] - the app fetches a Hub adapter into its cache before starting, and a complete download works offline. Choose… picks a local folder. Blank serves the model unadapted. Restart to apply.")
             if knobs.ple {
                 LabeledField("PLE memory", $model.config.run.pleMemory, width: 120, prompt: "e.g. 2G")
-                    .help("RAM held for the PLE n-gram table of a model that has one (Qwen3.8-Flash-Next, Qwen4-35B-A3B), e.g. 2G; the rest streams from the SSD. Blank leaves it to the engine, which streams when RAM cannot hold the whole table. Restart to apply.")
+                    .help("RAM held for the PLE n-gram table of a model that has one (Qwen3.8-Flash-Next, Qwen4-35B-A3B and Mistral 5 Nano), e.g. 2G; the rest streams from the SSD. Blank leaves it to the engine, which streams when RAM cannot hold the whole table. Restart to apply.")
                 pickerRow("PLE file cache", $model.config.run.pleFileCache,
                           options: [("auto", "auto"), ("off", "off"), ("on", "on")])
-                    .help("Read the streamed PLE table's rows through the macOS file cache, so rows read before — by this server or an earlier one — are copies of their kept pages instead of SSD reads (serve --ple-file-cache). Auto (the engine default since 1.8.1) keeps an MLX checkpoint's table cached on a Mac of 48 GB or more while its file cache is above its floor; on forces it; off reads every row uncached. Restart to apply.")
+                    .help("Read the streamed PLE table's rows through the macOS file cache, so rows read before - by this server or an earlier one - are copies of their kept pages instead of SSD reads (serve --ple-file-cache). Auto (the engine default since 1.8.1) keeps an MLX checkpoint's table cached on a Mac of 48 GB or more while its file cache is above its floor; on forces it; off reads every row uncached. Restart to apply.")
             }
             if knobs.expert {
                 LabeledField("Expert memory", $model.config.run.expertMemory, width: 120, prompt: "e.g. 16G")
@@ -165,7 +165,7 @@ struct ModelTab: View {
         }
     }
 
-    // Right column — how the model thinks and sees (owner, session 10): the sampling fields
+    // Right column -- how the model thinks and sees (owner, session 10): the sampling fields
     // (they ride the model profile; the client configs that carry them are on Serve), the effort
     // pickers, thinking knobs and language-only. The run options live in the left column.
     private var modelColumnRight: some View {
@@ -185,7 +185,7 @@ struct ModelTab: View {
             SamplingFieldRow(label: "Top-p",
                              value: clamped(model.samplingBinding("top_p", \.topP), 0...1),
                              enabled: model.serveClient.carries(.topP),
-                             help: "Nucleus sampling cutoff: keep the smallest set of tokens whose probabilities sum to top-p. The model cards recommend 0.95.")
+                             help: "Nucleus sampling cutoff: keep the smallest set of tokens whose probabilities sum to top-p. Many cards recommend 0.95; Mistral 5 uses 1.0.")
             SamplingFieldRow(label: "Top-k",
                              value: clamped(Binding(
                                 get: { Double(model.config.sampling.topK) },
@@ -193,10 +193,10 @@ struct ModelTab: View {
                                     let k = Int($0.rounded())
                                     model.config.sampling.topK = k
                                     model.setSamplingDefault("top_k", String(k))
-                                }), 1...100),
+                                }), -1...200),
                              digits: 0,
                              enabled: model.serveClient.carries(.topK),
-                             help: "Keep only the k most likely tokens before sampling. The model cards recommend 20; Splash honours larger values (verified to 200).")
+                             help: "Keep only the k most likely tokens before sampling. 0 or -1 disables top-k; positive values keep that many (verified to 200). Mistral 5 uses 0.")
             SamplingFieldRow(label: "Presence penalty",
                              value: clamped(model.samplingBinding("presence_penalty", \.presencePenalty), -2...2),
                              enabled: model.serveClient.carries(.presencePenalty),
@@ -204,7 +204,7 @@ struct ModelTab: View {
             SamplingFieldRow(label: "Min-p",
                              value: clamped(model.samplingBinding("min_p", \.minP), 0...1),
                              enabled: model.serveClient.carries(.minP),
-                             help: "Drops tokens whose probability is below this fraction of the most likely token's. Splash accepts 0 to 1. The Bonsai 2.5 card asks for 0.0 in both modes.")
+                             help: "Drops tokens whose probability is below this fraction of the most likely token's. Splash accepts 0 to 1. Bonsai 2.5 asks for 0.0; Mistral 5 uses 0.005.")
             HStack(spacing: 10) {
                 Text("Seed")
                     .lineLimit(1)
@@ -246,13 +246,13 @@ struct ModelTab: View {
                     .fixedSize(horizontal: true, vertical: false)
                 Picker("Override reasoning effort", selection: $model.config.run.reasoningEffortOverride) {
                     Text("off").tag("")
-                    ForEach(CatalogModel.allEfforts, id: \.self) { e in
+                    ForEach(model.supportedEfforts, id: \.self) { e in
                         Text(e).tag(e)
                     }
                 }
                 .labelsHidden()
                 .fixedSize()
-                .help("Force one reasoning effort on EVERY chat/responses/messages request whatever the request itself asks (serve --reasoning-effort); none turns thinking off. Leave off for normal use. It overrules the clients above, which is rarely what you want. The engine refuses both at once, so setting the override holds the Default effort back while it is on. Restart to apply.")
+                .help("Force one reasoning effort on EVERY chat/responses/messages request whatever the request itself asks (serve --reasoning-effort); none turns thinking off where the model supports it (Mistral 5 and Muse Glimmer serve none as low). Leave off for normal use. It overrules the clients above, which is rarely what you want. The engine refuses both at once, so setting the override holds the Default effort back while it is on. Restart to apply.")
                 Spacer()
             }
             LabeledField("Thinking budget", $model.config.run.thinkingTokenBudget, width: 150)
@@ -298,7 +298,8 @@ struct ModelTab: View {
     // Shown only when thinking is actually off AND the model is in the catalog, i.e. only where
     // there is a card to quote.
     private var cardOffLinkLabel: String? {
-        guard model.config.sampling.reasoningEffort == "none", let e = model.catalogEntry else { return nil }
+        guard model.config.sampling.reasoningEffort == "none", let e = model.catalogEntry,
+              model.supportedEfforts.contains("none") else { return nil }
         return String(format: "card set for thinking off: %.2f / %.2f / %d · presence %.1f",
                       e.cardOffTemperature, e.cardOffTopP, e.cardOffTopK, e.cardOffPresencePenalty)
     }
@@ -339,9 +340,12 @@ struct ModelTab: View {
     private var customRows: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
+                let displayName = model.config.run.servedModelName.isEmpty
+                    ? model.config.run.modelID
+                    : model.config.run.servedModelName
                 Text(model.config.run.modelID.isEmpty
                      ? "no model ID set; pick Custom… and type owner/repo[:variant]"
-                     : model.config.run.modelID)
+                     : displayName)
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -499,7 +503,7 @@ struct LabeledField: View {
 }
 
 // The Add-local-model form: pick the GGUF file or model directory already on disk, name it,
-// and keep it in the Saved list. Paths are stored as plain strings — the app is not sandboxed.
+// and keep it in the Saved list. Paths are stored as plain strings -- the app is not sandboxed.
 struct AddLocalModelSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -512,8 +516,8 @@ struct AddLocalModelSheet: View {
     @State private var labelEdited = false
     @State private var apiEdited = false
     // localStatus walks the model directory (localWeightsSize); it used to re-run on every
-    // keystroke because body re-evaluated. The walk now runs only when apiID/path/mmproj —
-    // the inputs it actually reads — change.
+    // keystroke because body re-evaluated. The walk now runs only when apiID/path/mmproj --
+    // the inputs it actually reads -- change.
     @State private var statusKey = ""
     @State private var statusResult: (ok: Bool, text: String)?
 
@@ -654,7 +658,7 @@ struct AddLocalModelSheet: View {
         }
     }
 
-    // The file or directory name without its .gguf ending — what the user calls this model.
+    // The file or directory name without its .gguf ending -- what the user calls this model.
     static func defaultLabel(forPath path: String) -> String {
         var name = (path as NSString).lastPathComponent
         if name.lowercased().hasSuffix(".gguf") { name = String(name.dropLast(".gguf".count)) }
@@ -673,7 +677,7 @@ private let samplingLabelWidth: CGFloat = 112
 
 // One sampling row: label (112 pt, shared so the fields align) + numeric text field, greyed
 // when the selected client cannot carry the value.
-// Local draft text, committed on Enter or focus loss — deliberately not TextField(value:format:).
+// Local draft text, committed on Enter or focus loss -- deliberately not TextField(value:format:).
 // While the server runs, the 1s status poll republishes AppModel, and every redraw re-parses a
 // formatted field editor mid-keystroke: a half-typed value came back as a bare integer ("0.7" → 7)
 // and the caller's clamp then pinned it to the range ceiling, which is why temperature showed 2.
@@ -727,7 +731,7 @@ private struct SamplingFieldRow: View {
         draft = Self.text(value, digits: digits)
     }
 
-    // "1", "0.95", "0.7" — trailing zeros trimmed, so the display matches what the formatted
+    // "1", "0.95", "0.7" -- trailing zeros trimmed, so the display matches what the formatted
     // field used to show (fractionLength 0...digits).
     private static func text(_ v: Double, digits: Int) -> String {
         let s = String(format: "%.\(digits)f", v)

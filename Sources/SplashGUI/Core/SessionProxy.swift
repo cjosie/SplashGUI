@@ -150,7 +150,7 @@ nonisolated final class SSEReassembler {
     init(cap: Int = 8 * 1024 * 1024) { self.cap = cap }
 
     // Empty deltas are common (engines send them between real chunks); they must not set the
-    // truncation flag once the cap is reached — nothing was dropped.
+    // truncation flag once the cap is reached -- nothing was dropped.
     private func appendText(_ s: String) {
         if s.isEmpty { return }
         guard text.count < cap else { truncated = true; return }
@@ -350,7 +350,7 @@ final class SessionProxy: @unchecked Sendable {
     // so an accept that races stop() tears down instead of registering a live pipe.
     private var stopped = false
     // The policy is mutable so the Logging tab's "Also record LAN clients" toggle takes effect
-    // on the next request, not the next Start — including on an already-open keep-alive
+    // on the next request, not the next Start -- including on an already-open keep-alive
     // connection, because each request re-reads the CURRENT policy (Flow.policyProvider).
     // Guarded because the UI writes it on the main thread while the proxy queue reads it.
     private let policyLock = NSLock()
@@ -391,7 +391,7 @@ final class SessionProxy: @unchecked Sendable {
     func stop() {
         listener.cancel()
         // flows is only mutated on the proxy queue. stop() comes from the @MainActor AppModel
-        // (and the harness, on main) — never from the proxy queue — so the sync hop can't
+        // (and the harness, on main) -- never from the proxy queue -- so the sync hop can't
         // deadlock; the specific-key check makes a hypothetical same-queue call a direct call
         // instead of a queue.sync into itself.
         if DispatchQueue.getSpecific(key: Self.queueKey) != nil {
@@ -433,7 +433,7 @@ final class SessionProxy: @unchecked Sendable {
         }
     }
 
-    // Test seam: reproduces what macOS does when it fails the listener across sleep — the
+    // Test seam: reproduces what macOS does when it fails the listener across sleep -- the
     // listener dies (socket torn down, port released) and the state handler sees .failed.
     // The real failure is intermittent, so the harness drives this branch directly instead
     // of betting UAT on an OS coincidence.
@@ -692,7 +692,7 @@ extension SessionProxy {
             reqDone = true
             guard var rec = record else { return }
             if bodyOverflow {
-                // The request was fine — only the recording buffer hit its cap. Keep the
+                // The request was fine -- only the recording buffer hit its cap. Keep the
                 // collected prefix (marked) instead of discarding it, and label it as oversized
                 // rather than "malformed", with a note like the head-overflow path gives.
                 // The stored prefix is capped at 1 MiB, not bodyCap: SessionLog.tail reads

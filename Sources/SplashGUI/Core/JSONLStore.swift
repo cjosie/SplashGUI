@@ -35,7 +35,7 @@ nonisolated struct JSONLStore {
     }
 
     // Purge day-files older than the cutoff. Files that don't parse as a date are left
-    // alone — never delete what we can't name.
+    // alone -- never delete what we can't name.
     static func purge(dir: URL, retentionDays: Int, now: Date = Date()) -> [String] {
         guard retentionDays > 0,
               let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }

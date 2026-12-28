@@ -27,9 +27,9 @@ final class EngineInstaller: ObservableObject {
 
     // Bumping the engine is an app release; AppConfig's engine*Override fields are the escape hatch.
     static let defaultPin = EnginePin(
-        version: "1.9.1",
-        sha256: "67166819ab453bf2ffa222d77ff50bfbe1e08e7b7c54a100a3606fe1c158df94",
-        url: "https://github.com/incoai/splash/releases/download/1.9.1/splash-1.9.1-arm64-macos26.tar.gz"
+        version: "1.9.3",
+        sha256: "d6af21edb269290b286c270b1e5f9e866561f49c56eb65f7e15e3ed6d1b19756",
+        url: "https://github.com/incoai/splash/releases/download/1.9.3/splash-1.9.3-arm64-macos26.tar.gz"
     )
 
     static let fm = FileManager.default
@@ -44,8 +44,8 @@ final class EngineInstaller: ObservableObject {
 
     // A Homebrew-casked engine (`brew install splash`, incoai/tap). The bottle's `libexec/`
     // mirrors the OTA tarball root exactly (python/bin/python3, install/launcher.py,
-    // release.json), so `current` can simply point at it and every downstream reader —
-    // isInstalled, release.json, the launcher argv — works unchanged. The `opt` symlink is
+    // release.json), so `current` can simply point at it and every downstream reader --
+    // isInstalled, release.json, the launcher argv -- works unchanged. The `opt` symlink is
     // version-independent, so `brew upgrade` needs no app cooperation; `brew uninstall`
     // leaves it dangling and externalEngineVersion() returns nil.
     static var externalEngineRoot: URL {
@@ -79,7 +79,7 @@ final class EngineInstaller: ObservableObject {
     }
 
     // Point `current` at the Homebrew payload instead of downloading a managed copy.
-    // The managed directories (if any) stay on disk untouched — this only moves a symlink.
+    // The managed directories (if any) stay on disk untouched -- this only moves a symlink.
     // True when `current` points at the adopted Homebrew payload rather than a managed dir.
     static var currentIsExternal: Bool {
         (try? fm.destinationOfSymbolicLink(atPath: currentLink.path)) == externalEngineRoot.path
@@ -95,7 +95,7 @@ final class EngineInstaller: ObservableObject {
     }
 
     // Adoption itself is static (runCLI shares it) and cannot publish; this wraps it so the
-    // installed version republishes too — without it the Engine tab's line keeps whatever
+    // installed version republishes too -- without it the Engine tab's line keeps whatever
     // `current` pointed at when the app launched, and start/stop can never cycle it
     // (owner UAT, session 10).
     func adoptExternal() throws {
@@ -120,7 +120,7 @@ final class EngineInstaller: ObservableObject {
     }
 
     // Pure guard for custom pins: the two copy-paste mistakes that cannot serve the payload
-    // (owner UAT, session 10 — a releases-page link with a #fragment and a .dmg's sha were fed
+    // (owner UAT, session 10 -- a releases-page link with a #fragment and a .dmg's sha were fed
     // in). Fail before any download, with the fix spelled out.
     nonisolated static func customURLBlocker(_ url: String) -> String? {
         if url.lowercased().hasSuffix(".dmg") {
@@ -133,7 +133,7 @@ final class EngineInstaller: ObservableObject {
     }
 
     // GitHub presents digests with a "sha256:" label and a copy button, and owners paste that
-    // verbatim (UAT, session 11 — the prefixed paste failed verification until stripped by
+    // verbatim (UAT, session 11 -- the prefixed paste failed verification until stripped by
     // hand). Strip any "label:" prefix and padding so the paste works as-is; the digest itself
     // is still verified byte-for-byte against the download. Raw hex passes through unchanged.
     nonisolated static func normalizedSHA(_ text: String) -> String {
@@ -150,7 +150,7 @@ final class EngineInstaller: ObservableObject {
         let pin = override ?? Self.defaultPin
         await MainActor.run { self.resolvedVersion = pin.version }
 
-        // Reuse only this pin's own managed directory — pinned mode pulls and uses what's
+        // Reuse only this pin's own managed directory -- pinned mode pulls and uses what's
         // specified (owner, session 10): a brew payload at the same version no longer stands in
         // for the managed download. (.homebrew adopts through the plan's external path before
         // ensureInstalled is reached; .latest always passes an override.)
@@ -164,8 +164,8 @@ final class EngineInstaller: ObservableObject {
         try preflight(port: port)
         // preflight takes the install lock; hold it only for the install itself. flock treats a
         // second open of the same file in one process as a different holder, so without this a
-        // failed (or pin-changed) install would leave the GUI locked out — "another install is
-        // already in progress" — until relaunch.
+        // failed (or pin-changed) install would leave the GUI locked out -- "another install is
+        // already in progress" -- until relaunch.
         defer { Self.releaseInstallLock() }
 
         let name = Self.dirName(for: pin)
@@ -187,21 +187,21 @@ final class EngineInstaller: ObservableObject {
             }
 
             await MainActor.run { self.step = .extracting }
-            // Extracting a multi-GB archive is the slow step of the install — it gets the
+            // Extracting a multi-GB archive is the slow step of the install -- it gets the
             // full budget, explicitly.
             try Self.run("/usr/bin/tar", ["-xzf", stagedTar.path, "-C", Self.stagedDir.path],
                          timeout: 1800)
             // The archive's top-level directory is always named for the VERSION, while
             // `name` gains a URL hash whenever pin.url differs from the compiled default
             // (a resolved-latest or custom pin). Expecting stagedRoot there meant every
-            // such install died on the release.json check AFTER the download — and
+            // such install died on the release.json check AFTER the download -- and
             // re-downloaded on every retry. Discover what was actually extracted.
             guard let extractedRoot = Self.findExtractedRoot(in: Self.stagedDir, preferring: stagedRoot) else {
                 throw InstallError.preflight("Extracted archive has no release.json in any payload directory; unexpected archive layout.")
             }
             for rel in ["python/bin/python3", "engine/splash"] {
                 // A failed chmod must fail the install HERE, not later as an opaque exec
-                // error from the probe (the macmon path does the same — plain try).
+                // error from the probe (the macmon path does the same -- plain try).
                 try Self.fm.setAttributes([.posixPermissions: 0o755],
                     ofItemAtPath: extractedRoot.appendingPathComponent(rel).path)
             }
@@ -345,7 +345,7 @@ final class EngineInstaller: ObservableObject {
     }
 
     // The payload directory inside the staging area: the preferred (name-keyed) path when
-    // it carries a release.json, otherwise the one directory that does — the archive's own
+    // it carries a release.json, otherwise the one directory that does -- the archive's own
     // top-level name, which the install moves from.
     static func findExtractedRoot(in staged: URL, preferring: URL) -> URL? {
         if fm.fileExists(atPath: preferring.appendingPathComponent("release.json").path) { return preferring }
@@ -371,7 +371,7 @@ final class EngineInstaller: ObservableObject {
     }
 
     // Run an executable to completion. A child that never exits is killed at `timeout`
-    // (SIGTERM, a short grace, then SIGKILL) and a timeout thrown — a wedged tar or probe
+    // (SIGTERM, a short grace, then SIGKILL) and a timeout thrown -- a wedged tar or probe
     // must not hang the install forever (the same deadline pattern as Macmon.runCapturing).
     // The default budget fits the slow step (extracting a multi-GB archive); short probes
     // pass their own.
@@ -434,10 +434,10 @@ enum InstallError: LocalizedError {
 }
 
 extension EngineInstaller {
-    // Headless install for `SplashGUI --install-engine` — drives the same flow and exits 0/1.
+    // Headless install for `SplashGUI --install-engine` -- drives the same flow and exits 0/1.
     static func runCLI(port: Int) -> Int32 {
         setbuf(stdout, nil)
-        // CLI-only preference (the GUI's pinned mode no longer adopts — owner, session 10):
+        // CLI-only preference (the GUI's pinned mode no longer adopts -- owner, session 10):
         // a Homebrew engine at or above the pin is adopted instead of downloading a duplicate.
         if let ext = externalEngineVersion(),
            shouldAdoptExternal(ext, wanted: defaultPin.version) {
@@ -447,7 +447,7 @@ extension EngineInstaller {
                 print("engine \(currentReleaseVersion() ?? "?") → \(currentLink.path)")
                 return 0
             } catch {
-                FileHandle.standardError.write(Data("adopt failed: \(error) — falling back to managed install\n".utf8))
+                FileHandle.standardError.write(Data("adopt failed: \(error) - falling back to managed install\n".utf8))
             }
         }
         let inst = EngineInstaller()

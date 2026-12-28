@@ -71,11 +71,11 @@ enum MachineInfo {
 
     // The Hugging Face download cache: where weights actually live, with Splash's model store
     // symlinking into it. Measured with directorySize, whose dedupe by resolved path is essential
-    // here — blobs are shared across snapshot links, so a naive walk counted 100.8 GB for a
+    // here -- blobs are shared across snapshot links, so a naive walk counted 100.8 GB for a
     // 57.9 GB cache. Costs ~18 ms over 540 blobs, so callers should not do it per frame.
     // The hub cache root, following the same precedence the engine's huggingface_hub does:
     // HF_HUB_CACHE if set, else HF_HOME/hub, else ~/.cache/huggingface/hub. The engine inherits
-    // the app's environment, so a Mac with either override set has its weights somewhere else —
+    // the app's environment, so a Mac with either override set has its weights somewhere else --
     // measuring or hinting at the default path would report the wrong tree.
     static var hfHubRoot: URL {
         // expanduser: huggingface_hub expands ~ in these variables; a literal "~/x" would
@@ -95,7 +95,7 @@ enum MachineInfo {
 
     // The address to hand LAN clients: IPv4 on an active non-loopback interface, preferring
     // en0 (the built-in Wi-Fi on every Apple Silicon Mac), then any other "en*" (Thunderbolt
-    // Ethernet/docks), then anything else. Skips link-local 169.254.x addresses — those mean
+    // Ethernet/docks), then anything else. Skips link-local 169.254.x addresses -- those mean
     // "no DHCP lease", so nothing off this Mac can reach them.
     static var lanIPv4Address: String? {
         var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
@@ -225,7 +225,7 @@ enum MachineInfo {
 
     // Whether a saved local entry's path is something the engine can serve: a GGUF file
     // (magic, per install/local.py) or a directory whose root holds a GGUF or an MLX model
-    // (config.json + safetensors). A hint for the UI only — the engine has the last word.
+    // (config.json + safetensors). A hint for the UI only -- the engine has the last word.
     static func localLooksLikeModel(path: String) -> Bool {
         let fm = FileManager.default
         var isDir: ObjCBool = false

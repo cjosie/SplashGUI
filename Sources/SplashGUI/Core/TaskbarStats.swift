@@ -5,11 +5,11 @@ import Foundation
 // plumbing lives in TaskbarController.swift.
 //
 // Visibility is stored as a Set<String> of stat ids in AppConfig (tolerant of unknown ids
-// written by a future build). Default: every stat visible — the master `taskbarEnabled`
+// written by a future build). Default: every stat visible -- the master `taskbarEnabled`
 // flag is the off switch; the per-stat set is the display tuning.
 
 enum TaskbarStat: String, CaseIterable {
-    // Engine side — read from AppModel's @Published state, no extra requests.
+    // Engine side -- read from AppModel's @Published state, no extra requests.
     case status        // phase + endpoint line
     case prefill       // prefill tok/s
     case decode        // decode tok/s
@@ -17,7 +17,7 @@ enum TaskbarStat: String, CaseIterable {
     case ttft          // last request TTFT
     case scheduler     // total requests in the scheduler
     case cacheHit      // cache hit rate
-    // Hardware side — read from HardwareSampler (read-only; the module's consent rule is
+    // Hardware side -- read from HardwareSampler (read-only; the module's consent rule is
     // untouched: the widget never launches or installs macmon).
     case power         // package watts
     case cpu           // CPU active ratio
@@ -75,8 +75,8 @@ enum TaskbarStat: String, CaseIterable {
     }
 
     // A "Show in the bar" unit: either a stacked pair (two stats sharing one cell across the
-    // two rows) or a single stat. This is the toggle granularity the menu offers — one checkbox
-    // per group, not per stat — so the menu stays short as the stat count grows. Toggling a
+    // two rows) or a single stat. This is the toggle granularity the menu offers -- one checkbox
+    // per group, not per stat -- so the menu stays short as the stat count grows. Toggling a
     // group adds or removes all of its stats together.
     enum Group: Equatable {
         case pair(TaskbarStat, TaskbarStat)
@@ -98,7 +98,7 @@ enum TaskbarStat: String, CaseIterable {
     }
 
     // The bar's groups in left-to-right order (the two lights are always furthest left, so this
-    // list starts immediately to their right). context/memory leads — the context counter is the
+    // list starts immediately to their right). context/memory leads -- the context counter is the
     // one people keep up with (owner); then prefill/decode (prefill on top, decode below), then
     // the hardware stats. Fans ride alone right after and are hidden by default.
     static let barGroups: [Group] = [
@@ -112,15 +112,15 @@ enum TaskbarStat: String, CaseIterable {
         .single(.cacheHit),
     ]
 
-    // Uniform title-grid geometry: every cell is exactly its stat's `barCellWidth` chars — prefix
+    // Uniform title-grid geometry: every cell is exactly its stat's `barCellWidth` chars -- prefix
     // in column 1, numeric value right-aligned into its fixed field width, unit suffix hugging
-    // the right edge — so columns line up across rows and within a group whatever is enabled. A
+    // the right edge -- so columns line up across rows and within a group whatever is enabled. A
     // per-group width table (the previous design) still left cells of different lengths side by
     // side, which read as misaligned even when each cell padded consistently. The prefill/decode
     // pair occupies `cellWidth` + 1 by design (owner, session 14): raw tok/s needs 4 digits and
     // the placeholder pads to match, so a swap never shifts the bar.
     // 7, not 8: the widest cell (power, "W 99.9") is exactly 6 chars, so 7 leaves one pad
-    // space per cell — at 8 the trailing padding read as a ~4-char gap between entries (owner).
+    // space per cell -- at 8 the trailing padding read as a ~4-char gap between entries (owner).
     static let cellWidth = 7
 
     // The bar slot width for one stat. prefill/decode run one wider than the base grid: their
@@ -139,10 +139,10 @@ enum TaskbarStat: String, CaseIterable {
     var numericField: Int {
         switch self {
         case .prefill, .decode, .context, .ttft, .scheduler, .cacheHit: return 3
-        // Power carries no unit suffix (owner: the "W" prefix already marks watts — a trailing
+        // Power carries no unit suffix (owner: the "W" prefix already marks watts -- a trailing
         // "W" repeated the marker). The field is 5 wide so the right-aligned value keeps one
         // pad space after the prefix at full width: "W 99.9".
-        case .power: return 5      // " 99.9" — space + one digit wider at 100 W
+        case .power: return 5      // " 99.9" -- space + one digit wider at 100 W
         case .cpu, .gpu, .temp: return 3
         case .fans: return 3
         case .memory: return 3
@@ -163,14 +163,14 @@ enum TaskbarStat: String, CaseIterable {
         }
     }
 
-    // The stats that start out in the menu-bar title. A deliberately small set — the bar can only
+    // The stats that start out in the menu-bar title. A deliberately small set -- the bar can only
     // hold a few before macOS hides it for being too wide; everything else lives in the drop-down.
     // Fans are hidden by default (owner). The two lights (serve + memory pressure) are always
     // shown and are not part of this set.
     static var defaultBar: Set<TaskbarStat> { [.power, .temp] }
 
     // The groups the menu offers as toggles (owner, 2026-12-08: the settled pairs keep their
-    // toggles; Fans/Scheduler/TTFT/Cache hit dropped theirs and live as drop-down rows only —
+    // toggles; Fans/Scheduler/TTFT/Cache hit dropped theirs and live as drop-down rows only --
     // a stale saved id for those never renders in the bar). Order mirrors barGroups so the
     // checkbox list reads top-to-bottom exactly as the bar reads left-to-right (owner).
     static let menuGroups: [Group] = [
@@ -180,7 +180,7 @@ enum TaskbarStat: String, CaseIterable {
         .pair(.power, .temp),
     ]
 
-    // Ids in a stored set, filtered to known stats — a config written by a future build with
+    // Ids in a stored set, filtered to known stats -- a config written by a future build with
     // an unknown id must not crash the widget or resurrect a deleted stat.
     static func parse(_ raw: Set<String>) -> Set<TaskbarStat> {
         Set(raw.compactMap { TaskbarStat(rawValue: $0) })
@@ -192,7 +192,7 @@ enum TaskbarStat: String, CaseIterable {
     // Pure inputs (the controller feeds them from AppModel/HardwareSampler state) so the harness
     // drives the same rule the widget runs.
     // NOTE: prefill/decode gate on their OWN live scheduler counters, not on one request-stage
-    // flag — continuous batching prefills a new prompt while existing sessions decode, and a
+    // flag -- continuous batching prefills a new prompt while existing sessions decode, and a
     // single stage value collapsed the other phase's cell (owner, session 13). The gauges report
     // 0 (not nil) whenever a status sample exists, so "has a gauge" is true while idle and would
     // never collapse; the per-phase counters are what make the readout mean something.

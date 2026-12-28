@@ -10,7 +10,7 @@ struct ServeTab: View {
     // The client picker and LAN toggle live in AppModel (serveClient/serveUseLAN): @State
     // here reset to the defaults on every tab switch.
     // The generated config text is rebuilt only when one of its inputs changes (configKeyNow),
-    // not on every render — the 1 s status poll repaints this tab while the server runs.
+    // not on every render -- the 1 s status poll repaints this tab while the server runs.
     @State private var configText = ""
     // Save… failures were swallowed by `try?`: the panel closed and the user believed the
     // config was written. Surfaced here like the session-9 failure lines elsewhere.
@@ -28,7 +28,7 @@ struct ServeTab: View {
 
     // Client configs sit full-width below the columns (owner, session 12): the picker with the
     // LAN check at its right, then the status line and preview. The old two-column split gave
-    // the segmented picker a ~547 pt column against its ~558 pt minimum — that overflow was the
+    // the segmented picker a ~547 pt column against its ~558 pt minimum -- that overflow was the
     // min-width jiggle (known-issues.md); full width removes it. The sampling fields the configs
     // carry live on the Model tab.
     private var clientConfigsBlock: some View {
@@ -36,11 +36,11 @@ struct ServeTab: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: Columns (chromeless like the Model tab — owner, session 12)
+    // MARK: Columns (chromeless like the Model tab -- owner, session 12)
 
-    // Left: who connects — LAN + skip-Hub-check inline on top, then the endpoint's name and API
+    // Left: who connects -- LAN + skip-Hub-check inline on top, then the endpoint's name and API
     // key, host/origin lists, chat page. (Owner, session 12: reordered; the "other
-    // machines connect to" line was dropped — the title bar already shows the address.)
+    // machines connect to" line was dropped -- the title bar already shows the address.)
     private var accessColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 16) {
@@ -51,7 +51,7 @@ struct ServeTab: View {
                 Spacer()
             }
             // Served name names the endpoint, next to the port field in the title bar. It rides
-            // the model's profile even though it is edited here — the tab is presentation.
+            // the model's profile even though it is edited here -- the tab is presentation.
             LabeledField("Served name", $model.config.run.servedModelName, width: 120)
                 .help("An additional model name the API answers to, e.g. qwen27, so client configs stay short and stable across quants. The configs below write it in place of the full Hub ID; responses report it and /v1/models lists it first; setting a name is how you choose the name it's served under. /status keeps reporting the loaded model ID. Every model keeps its own name. Restart to apply.")
             HStack(spacing: 6) {
@@ -87,7 +87,7 @@ struct ServeTab: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // Right: how requests are served — the chat template, request limits and concurrency, the
+    // Right: how requests are served -- the chat template, request limits and concurrency, the
     // decode-share knob, sleep behavior. Rows verbatim from the old Chat template + Limits boxes.
     private var behaviorColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -102,7 +102,7 @@ struct ServeTab: View {
             }
             .help("A Jinja chat template that renders every request in place of the model's own (serve --chat-template-file), read once at serve start. For experiments and parity work; leave blank to serve the model as its card intends. Restart to apply.")
             // In the half column the adaptive 230 pt minimum tiles one field per row at the min
-            // window width and two at the default — the fields are narrow, so vertical stacking
+            // window width and two at the default -- the fields are narrow, so vertical stacking
             // reads fine (owner agreed, session 12).
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], alignment: .leading, spacing: 12) {
                 LabeledField("Max request size", $model.config.run.maxRequestSize, width: 120, prompt: "e.g. 128M")
@@ -110,9 +110,9 @@ struct ServeTab: View {
                 LabeledField("Max image pixels", $model.config.run.maxImagePixels, width: 120, prompt: "e.g. 4194304")
                     .help("Most resized pixels per image (serve --max-image-pixels); bounds the vision scratch one image needs. Blank leaves the engine default (4194304). Acts on vision models; a text-only model ignores it. Restart to apply.")
                 LabeledField("Queue limit", $model.config.run.queueSize, width: 120, prompt: "e.g. 32")
-                    .help("Requests admitted at once, running or waiting; more get 503 (serve --queue-size). Blank leaves the engine default since 1.9.1: Auto — twice Max concurrent, at least 32. Restart to apply.")
+                    .help("Requests admitted at once, running or waiting; more get 503 (serve --queue-size), from 1 to 3000 since engine 1.9.3. Blank leaves the engine default: Auto is twice Max concurrent, at least 32. Restart to apply.")
                 LabeledField("Max concurrent", $model.config.run.maxConcurrentRequests, width: 120, prompt: "1–64")
-                    .help("Requests the engine runs at once, 1 to 64 (serve --max-concurrent-requests; the ceiling was 8 before engine 1.9.1). More let more clients be answered together, each slower, and take memory for their states and arenas; where that leaves less context, the start logs it — at 32 or more, BF16 state format lets memory run more of them. Blank leaves the engine default (4). Restart to apply.")
+                    .help("Requests the engine runs at once, 1 to 64 (serve --max-concurrent-requests; the ceiling was 8 before engine 1.9.1). More let more clients be answered together, each slower, and take memory for their states and arenas; where that leaves less context, the start logs it. At 32 or more, BF16 state format lets memory run more of them. Blank leaves the engine default (4). Restart to apply.")
             }
             SliderNumberField(
                 label: "Decode share",
@@ -122,7 +122,7 @@ struct ServeTab: View {
             .frame(maxWidth: 420, alignment: .leading)
             .help("A scheduler knob for concurrent requests (serve --decode-share): while a new prompt prefills and other requests are decoding, each unit of prefill time owes this much decode time to the lanes already answering. 0.5 (the default); higher keeps in-flight outputs fast at the cost of the new prompt's TTFT; 0 alternates one command each. A lone request is unaffected. Restart to apply.")
             LabeledField("Decode gap", $model.config.run.decodeGap, width: 120, prompt: "e.g. 500")
-                .help("The longest a new prompt's prefill runs at once while other requests decode (serve --decode-gap, engine 1.9.0), whole milliseconds from 1 to 30000; the engine default is 500. Lower keeps in-flight answers smoother beside a long prompt — their wait between tokens stays within about this plus one decode cycle — at the cost of that prompt's speed. A lone request is unaffected. Blank leaves the engine default. Restart to apply.")
+                .help("The longest a new prompt's prefill runs at once while other requests decode (serve --decode-gap, engine 1.9.0), whole milliseconds from 1 to 30000; the engine default is 500. Lower keeps in-flight answers smoother beside a long prompt - their wait between tokens stays within about this plus one decode cycle - at the cost of that prompt's speed. A lone request is unaffected. Blank leaves the engine default. Restart to apply.")
             // Engine 1.8.1's power knob at the stock app's three Energy Mode points, beside the
             // other concurrency-shaping one. The field stores whole percents; the picker drives
             // a String view of it.
@@ -139,7 +139,7 @@ struct ServeTab: View {
 
     private func openWebChat() {
         // The port field stays editable while running (a pending change); open the launched
-        // run's actual port, like the phase footer does — not the edited field.
+        // run's actual port, like the phase footer does -- not the edited field.
         let port = model.launchedRunConfig?.port ?? model.config.run.port
         if let url = URL(string: "http://127.0.0.1:" + String(port)) {
             NSWorkspace.shared.open(url)
@@ -161,7 +161,7 @@ struct ServeTab: View {
         }
     }
 
-    // What the configs point at right now — under the picker row; the toggle beside the picker
+    // What the configs point at right now -- under the picker row; the toggle beside the picker
     // rewrites the endpoint in every config below.
     @ViewBuilder
     private var lanStatusLine: some View {

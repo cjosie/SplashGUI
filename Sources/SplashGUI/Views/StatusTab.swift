@@ -53,7 +53,7 @@ struct StatusTab: View {
     @ViewBuilder
     private func memorySection(_ snap: StatusSnapshot) -> some View {
         // Two columns (owner): the Splash budget keeps the left column at full height, RAM and
-        // disk stack on the right — saves vertical height on the status page.
+        // disk stack on the right -- saves vertical height on the status page.
         HStack(alignment: .top, spacing: 16) {
             budgetBar(snap)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -85,7 +85,7 @@ struct StatusTab: View {
 
     // The volume's whole-disk picture: what the engine's persistent cache and the model downloads
     // cost, everything else in use, and what is left. The cache colors match the budget bar's KV
-    // and states accounts — same data, parked on disk instead of in RAM. Labels stay short because
+    // and states accounts -- same data, parked on disk instead of in RAM. Labels stay short because
     // five legend items in half a row has no room for "cache KV".
     private func diskBar(_ snap: StatusSnapshot) -> some View {
         // The cached usage the status poll keeps on AppModel: SSDCache.usage() walks the
@@ -120,7 +120,7 @@ struct StatusTab: View {
     @ViewBuilder
     private func budgetBar(_ snap: StatusSnapshot) -> some View {
         let limit = snap.govLimit ?? 0
-        // No governor data (engine stopped or not reporting): the block still stands (owner —
+        // No governor data (engine stopped or not reporting): the block still stands (owner --
         // blank until the engine is up), just with empty values.
         Group {
             if limit > 0 {
@@ -154,7 +154,7 @@ struct StatusTab: View {
                     .frame(height: 16)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                     // One line (owner, session 13): a single HStack that scales the chips down
-                    // instead of flowing to extra lines — engine 1.8.0's state_staging chip
+                    // instead of flowing to extra lines -- engine 1.8.0's state_staging chip
                     // pushed the flow layout past the column and it printed in three lines.
                     HStack(spacing: 10) {
                         ForEach(Array(accounts.enumerated()), id: \.offset) { _, a in
@@ -205,6 +205,8 @@ struct StatusTab: View {
         case "fixed": return .blue
         case "kv": return .orange
         case "states": return .mint
+        case "state_staging": return .brown
+        case "experts": return .cyan
         case "vision_arena": return .pink
         case "embeddings": return .secondary.opacity(0.4)
         default: return .secondary.opacity(0.25)

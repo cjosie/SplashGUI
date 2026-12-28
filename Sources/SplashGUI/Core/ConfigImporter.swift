@@ -8,7 +8,7 @@ import Foundation
 ///
 /// Import policy: only what stock actually stored is mapped. A flag the user never set is
 /// absent there, and the engine default behind it is not SplashGUI's default (stock's KV runs
-/// 8-bit, its port 8000) — importing absent flags' meaning would overwrite choices the user
+/// 8-bit, its port 8000) -- importing absent flags' meaning would overwrite choices the user
 /// made in this app with values they never picked in either. Stale flags left by older stock
 /// builds are tolerated the way the stock app tolerates them: filtered out, here into a
 /// reported skip list.
@@ -20,7 +20,7 @@ struct StockSplashConfig {
     var localModels: [String] = []
     var efforts: [String: String] = [:]
 
-    // nil when the domain holds none of the stock app's config keys — it has never run here.
+    // nil when the domain holds none of the stock app's config keys -- it has never run here.
     // The PID/port bookkeeping keys (serverPID and friends) are not config and do not count.
     static func read(from defaults: UserDefaults? = nil) -> StockSplashConfig? {
         guard let d = defaults ?? UserDefaults(suiteName: domain) else { return nil }
@@ -35,7 +35,7 @@ struct StockSplashConfig {
 }
 
 /// One import of a stock config over an AppConfig: the merged result plus the plain-language
-/// lines for the confirm sheet — what was brought in and what was left behind.
+/// lines for the confirm sheet -- what was brought in and what was left behind.
 struct StockImport {
     var changes: [String] = []
     var skipped: [String] = []
@@ -108,7 +108,7 @@ struct StockImport {
                                    : "served name → \(first)")
                 }
             // No longer a setting here (owner, session 12): a served name implies announcement,
-            // so stock's flag needs no mapping — accepted silently, not listed as skipped.
+            // so stock's flag needs no mapping -- accepted silently, not listed as skipped.
             case "--announce-served-name": break
             case "--ple-memory": out.run.pleMemory = value; changes.append("PLE memory → \(value)")
             // Engine 1.8.1 made this a mode; stock's older boolean spellings map onto it.
@@ -175,7 +175,7 @@ struct StockImport {
             case "--queue-size": out.run.queueSize = value; changes.append("queue limit → \(value)")
             case "--max-concurrent-requests":
                 out.run.maxConcurrentRequests = value; changes.append("concurrency limit → \(value)")
-            // Stock persists Energy Mode as the preset's percent string ("75"/"50" —
+            // Stock persists Energy Mode as the preset's percent string ("75"/"50" --
             // GpuShare.presets, stock Preferences.swift). The floor is protocol.py's
             // LEAST_GPU_SHARE_PERCENT; anything else skips the way --port's bad values do.
             case "--gpu-share":
@@ -219,7 +219,7 @@ struct StockImport {
         // profile's own fields count: importing a model ID or adding local models must not
         // rewrite a profile with serve values that came from the model being left.
         // The per-model serve fields that decide whether to snapshot a profile. This includes the
-        // memory knobs, thinking budget and verify-rows that became per-model in schema 8 — an
+        // memory knobs, thinking budget and verify-rows that became per-model in schema 8 -- an
         // import that sets only --ple-memory (a real stock case) must still archive it.
         let profileTouched = out.run.auto != base.run.auto
             || out.run.maxContext != base.run.maxContext

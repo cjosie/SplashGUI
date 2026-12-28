@@ -1,7 +1,7 @@
 import AppKit
 
 // The update flow's floating surfaces (owner backlog, session 20): the menu-bar path used to
-// download invisibly — progress lived only in the ⚙, pane — never asked to restart when that
+// download invisibly -- progress lived only in the ⚙, pane -- never asked to restart when that
 // pane was closed, and its relaunch was a no-op because LaunchServices still saw the
 // terminating app as running. AppModel's step watcher drives all three from here; the HUD is
 // gated off under SPLASHGUI_TEST like every other destructive-at-init path.
@@ -55,7 +55,7 @@ final class UpdateHUDController {
 
     func setProgress(_ progress: Double) {
         // Re-render the text too: it carries the percentage during download, and the step and
-        // progress sinks deliver as separate async Tasks — a text rendered once at show() would
+        // progress sinks deliver as separate async Tasks -- a text rendered once at show() would
         // freeze at whatever stale mirror value that Task saw.
         render(progress: progress)
     }
@@ -69,7 +69,7 @@ final class UpdateHUDController {
         panel.orderOut(nil)
     }
 
-    // Same wording the ⚙, pane's inline status uses — one vocabulary for both surfaces.
+    // Same wording the ⚙, pane's inline status uses -- one vocabulary for both surfaces.
     static func statusText(step: AppUpdater.Step, progress: Double) -> String {
         switch step {
         case .downloading: return "Downloading… \(Int(progress * 100))%"
@@ -98,9 +98,9 @@ func restartApp() {
     // config.json. The relaunch waits for THIS process to actually exit before `open`:
     // willTerminate drains the engine synchronously (up to the ~8 s kill grace), so any fixed
     // delay would open the new instance while the old one still owns the port. (An immediate
-    // open is also eaten by LaunchServices while the app is still registered as running —
+    // open is also eaten by LaunchServices while the app is still registered as running --
     // owner: the dead dock icon after an update.) The 30 s cap bounds a hung termination;
-    // past it we open anyway — best-effort relaunch beats a dead icon.
+    // past it we open anyway -- best-effort relaunch beats a dead icon.
     let pid = ProcessInfo.processInfo.processIdentifier
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/bin/sh")

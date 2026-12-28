@@ -119,7 +119,7 @@ struct ServerToolbarControls: View {
 
     // One slot, switched in place: the engine install / model load progress while getting to
     // ready, the KV context gauge once ready, and the plain server state with an empty gauge
-    // while not running — a bar captioned "Context" would imply a context to spend.
+    // while not running -- a bar captioned "Context" would imply a context to spend.
     @ViewBuilder
     private var contextSlot: some View {
         if model.isInstallingEngine {
@@ -234,7 +234,7 @@ struct SegmentBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            // One line (owner): "RAM [bar] 48.0 GB total" — the label and total flank the bar
+            // One line (owner): "RAM [bar] 48.0 GB total" -- the label and total flank the bar
             // instead of stacking above it, which buys the status page the vertical room the
             // hardware chart needs.
             HStack(spacing: 8) {
@@ -253,7 +253,7 @@ struct SegmentBar: View {
                     }
                 }
                 .frame(height: 8)
-                // Slight rounding to match the UI's radii (owner) — shallow enough that the
+                // Slight rounding to match the UI's radii (owner) -- shallow enough that the
                 // end crescents stay invisible.
                 .clipShape(RoundedRectangle(cornerRadius: 3))
                 .frame(maxWidth: .infinity)
@@ -301,7 +301,7 @@ struct SegmentBar: View {
 
 // Slider + numeric field for a Double. The text field is draft-based (commit on Enter/focus
 // loss), deliberately not TextField(value:format:): while the server runs the tab repaints
-// on the 1s status poll, and a formatted field re-parses mid-keystroke — typing "0.35"
+// on the 1s status poll, and a formatted field re-parses mid-keystroke -- typing "0.35"
 // digit-by-digit used to lose the "." to a committed 0 (the 11-27 clobber). The slider
 // keeps its live snapping binding; the text follows it while unfocused.
 struct SliderNumberField: View {
@@ -359,7 +359,7 @@ struct SliderNumberField: View {
         draft = Self.text(value, digits: digits)
     }
 
-    // "1", "0.95", "0.7" — trailing zeros trimmed, so the display matches what the formatted
+    // "1", "0.95", "0.7" -- trailing zeros trimmed, so the display matches what the formatted
     // field used to show (fractionLength 0...digits).
     private static func text(_ v: Double, digits: Int) -> String {
         let s = String(format: "%.\(digits)f", v)
@@ -373,7 +373,7 @@ struct SliderNumberField: View {
 
 // Numeric field with an unset state, editing a local draft for the same reason as
 // SamplingFieldRow: while the server runs, the 1s status poll repaints a TextField(value:format:)
-// mid-keystroke. Empty text commits nil — that is what "unlimited" and "random" mean here — while
+// mid-keystroke. Empty text commits nil -- that is what "unlimited" and "random" mean here -- while
 // text that is not a number restores the current value rather than silently unsetting it.
 struct OptionalNumberField<Number: BinaryInteger & LosslessStringConvertible>: View {
     @Binding var value: Number?
@@ -427,7 +427,7 @@ struct OptionalNumberField<Number: BinaryInteger & LosslessStringConvertible>: V
 
 /// Rolling multi-series line chart. Generic over the sample type: the Status page uses it for
 /// /status samples (with the prefill/generation stage strip below the plot) and for macmon
-/// hardware samples (no strip — hardware has no request stages). Each series scales to the
+/// hardware samples (no strip -- hardware has no request stages). Each series scales to the
 /// p90 of its own values, so units (W, °C, %, tok/s) can mix freely on one canvas.
 struct TimeSeriesChart<S>: View {
     struct SeriesDef {
@@ -435,7 +435,7 @@ struct TimeSeriesChart<S>: View {
         let color: Color
         let extract: (S) -> Double?
         let format: (Double) -> String
-        // Session peak beside the live value in the legend (the call site owns the window —
+        // Session peak beside the live value in the legend (the call site owns the window --
         // see HardwareSampler.MacmonMaxima). Nil = legend shows the live value only.
         var peakValue: Double? = nil
         // Fixed top of the axis for this series. Set = the line is drawn against a real scale
@@ -456,7 +456,7 @@ struct TimeSeriesChart<S>: View {
     private let bracketHeight: CGFloat = 20
 
     var body: some View {
-        // The per-series extract + p90 sort used to run inside the Canvas closure — once per
+        // The per-series extract + p90 sort used to run inside the Canvas closure -- once per
         // draw pass. Hoisted here they run once per body evaluation instead.
         let series = preparedSeries
         VStack(alignment: .leading, spacing: 6) {

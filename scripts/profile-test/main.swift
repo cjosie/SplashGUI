@@ -1,4 +1,4 @@
-// Headless assertions for SplashGUI's config store and per-model profiles — no GUI, no Xcode.
+// Headless assertions for SplashGUI's config store and per-model profiles -- no GUI, no Xcode.
 // Run via ./run.sh (it handles the config.json backup/fixture dance). Exits non-zero on any failure.
 import Foundation
 import SwiftUI
@@ -11,13 +11,13 @@ let C = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
 var failures = 0
 var skips = 0
 func check(_ label: String, _ cond: Bool, _ detail: String = "") {
-    print((cond ? "PASS  " : "FAIL  ") + label + (detail.isEmpty ? "" : "  — " + detail))
+    print((cond ? "PASS  " : "FAIL  ") + label + (detail.isEmpty ? "" : "  -- " + detail))
     if !cond { failures += 1 }
 }
 // A precondition that does not hold on this machine is a SKIP, never a PASS: counting it
 // green hides untested paths behind a passing score (false-positive audit, 2026-12-07).
 func skip(_ label: String, _ reason: String) {
-    print("SKIP  " + label + "  — " + reason)
+    print("SKIP  " + label + "  -- " + reason)
     skips += 1
 }
 
@@ -25,7 +25,7 @@ func skip(_ label: String, _ reason: String) {
 func runTests() {
     // A: a pre-profiles config still decodes (no fallback to factory) and migrates.
     let cfg = ConfigStore.shared.load()
-    check("old config decodes — typed values survived",
+    check("old config decodes -- typed values survived",
           cfg.run.maxContext == "100K" && cfg.sampling.temperature == 0.23,
           "\(cfg.run.maxContext) / \(cfg.sampling.temperature)")
     check("schemaVersion migrated to 15", cfg.run.schemaVersion == 15, "\(cfg.run.schemaVersion ?? -1)")
@@ -122,7 +122,7 @@ func runTests() {
           v10.run.weights == "auto" && v10.run.strictThinking == "off"
             && v10.run.loopAdapter.isEmpty, v10.run.loopAdapter)
 
-    // B: switching to an untuned model starts it on its CARD — the thinking-mode set both cards
+    // B: switching to an untuned model starts it on its CARD -- the thinking-mode set both cards
     // publish (1.0 / 0.95 / 20, reasoning left at model default).
     let m = AppModel()
     m.config.sampling.temperature = 0.42
@@ -143,7 +143,7 @@ func runTests() {
     check("card leaves reasoning effort at model default",
           m.config.sampling.reasoningEffort == nil && m.config.run.defaultReasoningEffort == nil)
     // Session tok/s peaks are stored scalars: they must survive the 8-minute history ring
-    // evicting their samples (known-issues.md regression — the peak used to be a max over the
+    // evicting their samples (known-issues.md regression -- the peak used to be a max over the
     // ring, so it decayed ~8 min after the burst that set it).
     m.prefillTpsSessionMax = 512.5
     m.decodeTpsSessionMax = 42.0
@@ -152,7 +152,7 @@ func runTests() {
           "\(m.prefillMaxSession ?? -1)")
     check("untuned model: maxContext back to auto", m.config.run.maxContext == "auto", m.config.run.maxContext)
     check("untuned model: languageOnly off", m.config.run.languageOnly == false)
-    // W4: ONE guarded binding for the Bonsai row, shared by every Bonsai pin in this run —
+    // W4: ONE guarded binding for the Bonsai row, shared by every Bonsai pin in this run --
     // a curated row that disappears must SKIP its pins, never crash the harness (the old code
     // force-unwrapped the same row under several names below).
     let bonsaiRow = CatalogModel.catalog.first { $0.id == B }
@@ -194,7 +194,7 @@ func runTests() {
     check("Qwen Q4_K_M card temp 1.0", m.config.sampling.temperature == 1.0, "\(m.config.sampling.temperature)")
     check("Qwen Q4_K_M card topP 0.95", m.config.sampling.topP == 0.95)
     // Bonsai 2.5's card recommends min_p 0.0 in both modes (Bonsai 2 asked 0.05 in thinking
-    // mode — both read off the live HF cards 2026-12-09; sweep R1-F9).
+    // mode -- both read off the live HF cards 2026-12-09; sweep R1-F9).
     if let bonsai = bonsaiRow {
         check("Bonsai 2.5 hides the unsupported 'low' effort",
               bonsai.supportedEfforts?.contains("low") == false
@@ -249,7 +249,7 @@ func runTests() {
           "\(m.config.run.samplingDefaults)")
 
     // H: what landed on disk reloads the same. The save is DEBOUNCED (~0.5 s after the last
-    // edit), so pump the main actor until the coalesced write lands — this also proves the
+    // edit), so pump the main actor until the coalesced write lands -- this also proves the
     // debounce actually fires; then the reread tests the round-trip.
     let landed = lgWaitMain(3) { ConfigStore.shared.load().sampling.temperature == 0.55 }
     check("debounced config save lands on disk", landed)
@@ -259,7 +259,7 @@ func runTests() {
     check("typed temp 0.55 survives a save", reread.sampling.temperature == 0.55,
           "\(reread.sampling.temperature)")
     check("schemaVersion stays 15", reread.run.schemaVersion == 15)
-    // startOnLaunch is absent from this v2 fixture — the tolerant decoder must default it
+    // startOnLaunch is absent from this v2 fixture -- the tolerant decoder must default it
     // false, not throw the whole config back to factory (the Codable missing-key trap).
     check("startOnLaunch defaults false when the key is absent", reread.startOnLaunch == false)
     // The field bindings dual-write (session 10): an edit lands in the profile AND the
@@ -294,8 +294,8 @@ func runTests() {
     check("auto leaves the SSD quota to the engine", !SplashServer.buildArguments(for: off).contains("--max-cache-disk"))
 
     // F3: --persistent-cache follows the engine's real rule (serve_options.py:1041): it is
-    // refused only when the quota is EXPLICITLY "0". A blank quota means auto — a valid
-    // quota — so the flag still emits; and --cache-dir must never ride without it
+    // refused only when the quota is EXPLICITLY "0". A blank quota means auto -- a valid
+    // quota -- so the flag still emits; and --cache-dir must never ride without it
     // (serve_options.py:1049 refuses the pair the other way).
     var pc = RunConfig()
     pc.persistentCache = true
@@ -360,7 +360,7 @@ func runTests() {
     check("cache dir withheld without persistence",
           !SplashServer.buildArguments(for: wr).contains("--cache-dir"))
     // The 40th option (engine 1.7.6): the spacing the SSD cache writes a conversation's earlier
-    // turns at. Gated by the tier like the write limit — the engine refuses a non-default
+    // turns at. Gated by the tier like the write limit -- the engine refuses a non-default
     // spacing with the tier off (serve_options.py:1091).
     var chs = RunConfig()
     chs.maxCacheDisk = "10G"
@@ -417,7 +417,7 @@ func runTests() {
         check("schema-11 fields round-trip through a save", false, "encode/decode threw")
     }
     // The capability facts gate the Model tab and the launch clear. Every curated row resolves
-    // by its family (installed or not — the recorded family agrees with the curated one by the
+    // by its family (installed or not -- the recorded family agrees with the curated one by the
     // drift guard's construction); a typed ID not on disk offers both. Stock rows (empty curated
     // family, e.g. Bonsai) are exempt: when installed, the engine's recorded family decides.
     let capsDrift = CatalogModel.catalog.filter { entry in
@@ -433,7 +433,7 @@ func runTests() {
             && CatalogModel.capabilityFlags(forModelID: "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M") == (true, false)
             && CatalogModel.capabilityFlags(forModelID: "unsloth/flint-GGUF:UD-Q4_K_XL") == (false, false))
     // Bonsai resolves the deferred caveat: installed, the engine records it as Qwen3.8-27B
-    // (a dense Qwen), so its card offers reasoning switching — the recorded family wins over
+    // (a dense Qwen), so its card offers reasoning switching -- the recorded family wins over
     // the empty curated one. Skipped where Bonsai isn't installed.
     let bonsaiID = "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0"
     if EngineFacts.installedFamily(forModelID: bonsaiID) == "Qwen3.8-27B" {
@@ -456,7 +456,8 @@ func runTests() {
     check("launch clear drops the schema-11 fields for a family that lacks the fact",
           clr.strictThinking == "off" && clr.loopAdapter.isEmpty,
           "\(clr.strictThinking) \(clr.loopAdapter)")
-    // Schema 13 (engine 1.8.0): --ple-file-cache rides the profile behind the ple_table gate,
+    // Schema 13 (engine 1.8.0): --ple-file-cache rides the profile behind the streamed_table gate
+    // (ple_table before engine 1.9.3),
     // and --kv-format gains nvfp4 for Qwen4-35B-A3B alone (the engine's families report carries
     // it as kv_formats since 1.8.0; curated on the rows, drift-guarded when the engine reports).
     var s13 = RunConfig()
@@ -631,14 +632,14 @@ func runTests() {
             && !SplashServer.loraIsHubRepo("bad repo")
             && !SplashServer.loraIsHubRepo(""),
           "detection table")
-    // The fileExists branch needs a string that BOTH matches the repo regex and exists — an
+    // The fileExists branch needs a string that BOTH matches the repo regex and exists -- an
     // absolute path fails the regex regardless, so stage a nested relative fixture under the
     // harness cwd (run.sh cd's to scripts/profile-test/).
     let loraFixtureRoot = "splashgui-lora-pin-\(UUID().uuidString)"
     if (try? FileManager.default.createDirectory(
             atPath: FileManager.default.currentDirectoryPath + "/" + loraFixtureRoot + "/inner",
             withIntermediateDirectories: true)) != nil {
-        check("an existing local path stays local — the fileExists branch on a regex-matched spelling",
+        check("an existing local path stays local -- the fileExists branch on a regex-matched spelling",
               !SplashServer.loraIsHubRepo(loraFixtureRoot + "/inner"))
         try? FileManager.default.removeItem(
             atPath: FileManager.default.currentDirectoryPath + "/" + loraFixtureRoot)
@@ -669,6 +670,32 @@ func runTests() {
           Set(q4Rows) == ["meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K",
                           "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit"],
           "\(q4Rows)")
+    // Engine 1.9.3 adds Mistral 5 Nano in this exact TSV order. These rows also pin the
+    // family-specific sampling and reasoning choices that differ from the generic card defaults.
+    let mistralRows = CatalogModel.catalog.filter { $0.family == "NemoChonk-Nano-95B-A7B" }
+    check("1.9.3 catalog adds all three Mistral rows in engine order",
+          mistralRows.map(\.id) == [
+              "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp",
+              "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ3_XXS",
+              "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS",
+          ], "\(mistralRows.map(\.id))")
+    check("Mistral rows carry streamed-table, expert and recurrent-state facts",
+          mistralRows.count == 3 && mistralRows.allSatisfy {
+              $0.supportsPleMemory && $0.supportsExpertMemory && $0.supportsRecurrentState
+                && !$0.supportsSparseKvMemory && !$0.supportsNvfp4 && !$0.supportsQ4Kv
+          })
+    check("Mistral rows use family sampling and effort choices",
+          mistralRows.count == 3 && mistralRows.allSatisfy {
+              $0.cardTemperature == 1.0 && $0.cardTopP == 1.0 && $0.cardTopK == 0
+                && $0.cardMinP == 0.005 && $0.supportedEfforts == ["low", "high", "max"]
+          })
+    let museRows = CatalogModel.catalog.filter { $0.family == "Muse-Glimmer-1.5-30B" }
+    check("Muse Glimmer rows omit reasoning-off",
+          museRows.count == 2 && museRows.allSatisfy {
+              $0.supportedEfforts == ["low", "medium", "high", "xhigh"]
+          })
+    check("Mistral does not offer strict-thinking or loops",
+          CatalogModel.capabilityFlags(forModelID: "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp") == (false, false))
     var clr13 = RunConfig()
     clr13.modelID = "unsloth/flint-GGUF:UD-Q4_K_XL"
     clr13.kvFormat = "nvfp4"
@@ -715,7 +742,7 @@ func runTests() {
           !netDefaults.contains("--allowed-origin") && !netDefaults.contains("--max-cache-disk-writes")
             && !netDefaults.contains("--cache-dir") && !netDefaults.contains("--cache-history-spacing"),
           netDefaults.joined(separator: " "))
-    // A config written before these fields existed decodes them defaulted — not the whole config
+    // A config written before these fields existed decodes them defaulted -- not the whole config
     // to factory (the Codable missing-key trap).
     let preSettings = #"{"run":{"port":8123,"modelID":"someone/Model:x"}}"#
     if let psd = preSettings.data(using: .utf8),
@@ -867,7 +894,7 @@ func runTests() {
     let customFN = knobsKept("someone/MyQwen3.8-Flash-Next-Quant:Q4")
     let customNone = knobsKept("someone/Custom-Model:x")
     // A typed ID not yet on disk has an unknown arch (no model.json, not a catalog row), so every
-    // knob is offered and kept — the engine ignores the ones the model lacks. The old name
+    // knob is offered and kept -- the engine ignores the ones the model lacks. The old name
     // heuristic is gone: it mis-tagged re-quants, which is the whole reason for the engine path.
     check("a typed ID not yet on disk shows every knob (arch unknown until installed)",
           customFN.ple && customFN.expert && customFN.sparseKv && customFN.state
@@ -1052,7 +1079,7 @@ func runTests() {
           effTyped.maxContext == "64K" && effTyped.maxMemory == "24G"
             && effTyped.kvFormat == "bf16" && effTyped.maxCacheDisk == "10G")
 
-    // J: the Codable trap on the fields — a profile saved before `auto` existed must
+    // J: the Codable trap on the fields -- a profile saved before `auto` existed must
     // decode with it defaulted, and grantedAuto must round-trip.
     let legacy = #"{"sampling":{"temperature":0.5,"topP":0.9,"topK":10},"maxContext":"50K","maxMemory":"auto","kvFormat":"bf16","languageOnly":false}"#
     if let pdata = legacy.data(using: .utf8),
@@ -1140,7 +1167,7 @@ func runTests() {
                 && (body?["presence_penalty"] as? Double) == 0 && (body?["min_p"] as? Double) == 0)
         check("OpenCode: seed passes through body", body?["seed"] != nil)
         let limit = model["limit"] as? [String: Any]
-        check("OpenCode: limit math at 64K — out 16384, in 49152",
+        check("OpenCode: limit math at 64K -- out 16384, in 49152",
               (limit?["context"] as? Int) == 65_536 && (limit?["output"] as? Int) == 16_384
                 && (limit?["input"] as? Int) == 49_152)
         check("OpenCode: no root model/small_model or agent overrides",
@@ -1220,6 +1247,31 @@ func runTests() {
             && !pOffText.contains("image")
             && !pOffText.contains("supportsMidConvoSystemMessages")
             && !pOffText.contains("samplingParamsByThinkingLevel"))
+    let noOffCtx = ClientConfigContext(client: .pi, modelID: base.modelID, label: base.label,
+                                       port: base.port, contextTokens: base.contextTokens,
+                                       inputModalities: base.inputModalities, sampling: base.sampling,
+                                       offSampling: offSam, efforts: ["low", "high", "max"])
+    let noOffText = ClientConfigs.text(for: noOffCtx)
+    if let data = noOffText.data(using: .utf8),
+       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+       let provider = (root["providers"] as? [String: Any])?["splash"] as? [String: Any],
+       let models = provider["models"] as? [[String: Any]],
+       let model = models.first,
+       let levelMap = model["thinkingLevelMap"] as? [String: Any] {
+        check("Pi: no reasoning-off emits a complete thinkingLevelMap and omits off sampling",
+              levelMap.count == 6
+                && (levelMap["low"] as? String) == "low"
+                && (levelMap["high"] as? String) == "high"
+                && (levelMap["max"] as? String) == "max"
+                && levelMap["off"] is NSNull
+                && levelMap["medium"] is NSNull
+                && levelMap["xhigh"] is NSNull
+                && model["samplingParamsByThinkingLevel"] == nil
+                && model["samplingParams"] != nil)
+    } else {
+        check("Pi: no reasoning-off emits a complete thinkingLevelMap and omits off sampling", false,
+              "config did not parse")
+    }
     // The Provider tab's LAN toggle swaps the loopback host for this Mac's LAN address in
     // every client's endpoint (the API has no key; the caption warns about that).
     var lanBase = base
@@ -1253,7 +1305,7 @@ func runTests() {
           ftext.contains(A) && !ftext.contains("qwen27"))
     m.config.run.modelID = priorID
 
-    // M: engine source — the mode field's tolerant decode and the latest-release resolver.
+    // M: engine source -- the mode field's tolerant decode and the latest-release resolver.
     // Synthetic JSON, not the live fixture: the app writes engineMode, so the on-disk
     // config always has the key and cannot prove the absent-key default.
     let noMode = #"{"engineURLOverride":"keep-me","sampling":{"temperature":0.3}}"#
@@ -1297,7 +1349,7 @@ func runTests() {
         check("latest-equals-pinned reuses the pinned install dir", false)
     }
     // A latest NEWER than the pin: the URL diverges, so
-    // dirName keys a hash-named twin — and the payload still installs because the extracted
+    // dirName keys a hash-named twin -- and the payload still installs because the extracted
     // directory is DISCOVERED (findExtractedRoot, above), not assumed (the redownload-loop bug).
     let v150 = "1ddc28bf7bfda8833859a913d7072e2aac9072addb9eb5664f3bf1a83a8d6ee2"
     let assets150 = ["splash-1.5.0-arm64-macos26.tar.gz", "splash-1.5.0-arm64-macos26.tar.gz.sha256"]
@@ -1369,11 +1421,11 @@ func runTests() {
     check("latest mode offline with nothing installed installs the compiled pin",
           latestBootstrap.ensure == true && latestBootstrap.override == nil)
 
-    // Homebrew rows (owner, session 10 — pinned OVERRULES adoption): .pinned pulls and uses the
-    // managed copy at EVERY version relationship — brew never stands in for it (patch-vs-patch
+    // Homebrew rows (owner, session 10 -- pinned OVERRULES adoption): .pinned pulls and uses the
+    // managed copy at EVERY version relationship -- brew never stands in for it (patch-vs-patch
     // testing needs the exact bytes; start() counts a brew-adapted `current` as not installed
     // for pinned, which is what forces ensure). .homebrew takes brew at ANY version. LATEST
-    // never adopts — it compares the resolver's answer against what is INSTALLED and keeps it
+    // never adopts -- it compares the resolver's answer against what is INSTALLED and keeps it
     // when nothing is newer. Custom never accepts a stand-in.
     let extPinned = AppModel.enginePlan(mode: .pinned, customOverride: nil, installed: false,
                                         checkUpdate: true, latest: nil, pinnedVersion: PIN, externalVersion: "1.6.0")
@@ -1381,7 +1433,7 @@ func runTests() {
           !extPinned.external && extPinned.ensure == true, "\(extPinned)")
     let extNewerAdopted = AppModel.enginePlan(mode: .pinned, customOverride: nil, installed: false,
                                               checkUpdate: false, latest: nil, pinnedVersion: PIN, externalVersion: "1.7.2")
-    check("pinned never adopts a NEWER brew copy — the managed pin is what runs",
+    check("pinned never adopts a NEWER brew copy -- the managed pin is what runs",
           !extNewerAdopted.external && extNewerAdopted.ensure == true, "\(extNewerAdopted)")
     let extOlder = AppModel.enginePlan(mode: .pinned, customOverride: nil, installed: false,
                                        checkUpdate: true, latest: nil, pinnedVersion: PIN, externalVersion: "1.5.0")
@@ -1390,7 +1442,7 @@ func runTests() {
     let future = EnginePin(version: "9.9.9", sha256: String(repeating: "c", count: 64),
                            url: "https://github.com/incoai/splash/releases/download/9.9.9/splash-9.9.9-arm64-macos26.tar.gz")
     // Fed from the compiled pin (same philosophy as assetsPin above): a bump must not stale
-    // this fixture — the test is about plan logic at equality, not about any one version.
+    // this fixture -- the test is about plan logic at equality, not about any one version.
     let equalPin = EnginePin(version: pinV, sha256: String(repeating: "d", count: 64),
                              url: "https://github.com/incoai/splash/releases/download/\(pinV)/splash-\(pinV)-arm64-macos26.tar.gz")
     let extLatestKeep = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
@@ -1402,7 +1454,7 @@ func runTests() {
     let latestEqual = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
                                           installedVersion: pinV, checkUpdate: false,
                                           latest: equalPin, pinnedVersion: PIN, externalVersion: pinV)
-    check("latest with the resolver answer equal to what is installed keeps it — no duplicate download",
+    check("latest with the resolver answer equal to what is installed keeps it -- no duplicate download",
           !latestEqual.external && latestEqual.ensure == false && latestEqual.override == nil,
           "\(latestEqual)")
     let extLatestOlder = AppModel.enginePlan(mode: .latest, customOverride: nil, installed: true,
@@ -1432,7 +1484,7 @@ func runTests() {
     // any download with the fix spelled out; a well-formed asset link passes.
     check("a .dmg custom URL is blocked before download",
           EngineInstaller.customURLBlocker("https://github.com/incoai/splash/releases/download/1.7.8/Splash-1.7.8.dmg")?.contains(".tar.gz") == true)
-    check("a #fragment custom URL is blocked — the releases page, not an asset",
+    check("a #fragment custom URL is blocked -- the releases page, not an asset",
           EngineInstaller.customURLBlocker("https://github.com/incoai/splash/releases#release-1.7.8")?.contains("download link") == true)
     check("a well-formed asset link passes the guard",
           EngineInstaller.customURLBlocker("https://github.com/incoai/splash/releases/download/1.7.8/splash-1.7.8-arm64-macos26.tar.gz") == nil)
@@ -1489,7 +1541,7 @@ func runTests() {
     try? FileManager.default.removeItem(at: brewFixture)
 
     // Extracted-payload discovery: the archive's top dir is named for the version while a
-    // URL-diverging pin stages under a hashed name — the install must find the real payload
+    // URL-diverging pin stages under a hashed name -- the install must find the real payload
     // (this was the redownload-every-restart bug), and a payload-free staging area is nil.
     let stageFixture = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         .appendingPathComponent("splash-stage-fixture-\(UUID().uuidString)", isDirectory: true)
@@ -1538,7 +1590,7 @@ func runTests() {
               memoryDrift.isEmpty, memoryDrift.joined(separator: "; "))
         // The catalog's memory-knob facts must equal the engine's arch-derived familyFacts, so
         // they are the engine's truth and not a name guess. Runs `splash families` on the
-        // installed engine — the same source the launcher's needs="experts" gate reads.
+        // installed engine -- the same source the launcher's needs="experts" gate reads.
         let engineBin = EngineInstaller.currentLink.appendingPathComponent("engine/splash")
         let famProc = Process()
         famProc.executableURL = engineBin
@@ -1560,11 +1612,12 @@ func runTests() {
             guard let f = famFacts[entry.family] else { return nil }   // family-absent caught above
             var bad: [String] = []
             if entry.supportsExpertMemory != (f["experts"] as? Bool ?? false) { bad.append("expert") }
-            if entry.supportsPleMemory != (f["ple_table"] as? Bool ?? false) { bad.append("ple") }
+            let streamedTable = f["streamed_table"] as? Bool ?? f["ple_table"] as? Bool ?? false
+            if entry.supportsPleMemory != streamedTable { bad.append("ple") }
             if entry.supportsSparseKvMemory != (f["sparse_kv"] as? Bool ?? false) { bad.append("sparseKv") }
             if entry.supportsRecurrentState != (f["recurrent_state"] as? Bool ?? false) { bad.append("state") }
             // kv_formats arrived with engine 1.8.0; a pre-1.8.0 report lacks the key and there
-            // is no fact to check against — skip the assertion rather than fail it.
+            // is no fact to check against -- skip the assertion rather than fail it.
             if let formats = f["kv_formats"] as? [String] {
                 if entry.supportsNvfp4 != formats.contains("nvfp4") { bad.append("nvfp4") }
                 if entry.supportsQ4Kv != formats.contains("q4_gs32_zpf16") { bad.append("q4") }
@@ -1603,7 +1656,7 @@ func runTests() {
           "flint.state=\(flintK.state) ink.state=\(inkK.state)")
 
     // Phase 2 (typed / re-quant path): an installed model resolves its knobs from the family its
-    // assembly recorded in model.json, mapped through the engine facts — this is how a differently-
+    // assembly recorded in model.json, mapped through the engine facts -- this is how a differently-
     // named re-quant is classified. Skips when the model is not on disk (a test machine
     // may not have it cached).
     func installedKnobs(_ id: String) -> (family: String?, expert: Bool?) {
@@ -1793,7 +1846,7 @@ func runTests() {
             && m.config.run.sparseKvMemory == "1200M"
             && m.config.run.thinkingTokenBudget == "16384" && m.config.run.verifyRowsAll == true)
 
-    // M8: EngineInstaller.run must not wait forever — a wedged child is killed at the
+    // M8: EngineInstaller.run must not wait forever -- a wedged child is killed at the
     // deadline (SIGTERM, short grace, SIGKILL) and the timeout carries the pid, so the
     // process is verifiably gone afterwards (kill -0 must fail: reaped, not zombie).
     var wedgedPID: Int?
@@ -1854,7 +1907,7 @@ func runTests() {
 // a failed move-aside) are what these pin down.
 func checkCacheRefreshAndQuarantine() {
     // The download-fallback parser: the engine prints "Fetching N file(s), X GB, from ..."
-    // with a space before the unit (hub.py:665) — the parser must skip it, or the fallback
+    // with a space before the unit (hub.py:665) -- the parser must skip it, or the fallback
     // is silently dead.
     check("fetch total reads the unit past the space",
           AppModel.fetchTotalBytes(from: "Fetching 2 file(s), 32.18 GB, from repo@abc123; cached files are reused.") == 32.18e9
@@ -1874,7 +1927,7 @@ func checkCacheRefreshAndQuarantine() {
           hadEntries && CatalogModel.knobsCache == nil)
 
     // LocalStatusCache TTL: a file that appears after a cached "not found" is picked up once
-    // the entry expires — the stale-row bug the never-invalidated cache had.
+    // the entry expires -- the stale-row bug the never-invalidated cache had.
     let tmp = FileManager.default.temporaryDirectory
         .appendingPathComponent("splashgui-lsc-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
@@ -1895,7 +1948,7 @@ func checkCacheRefreshAndQuarantine() {
 
     // Corrupt-config quarantine: a successful move-aside is reported as such; a failed one is
     // reported honestly and blocks saving, so the debounced save cannot overwrite the only
-    // copy of the file — the exact bug the quarantine exists to prevent.
+    // copy of the file -- the exact bug the quarantine exists to prevent.
     let dir = FileManager.default.temporaryDirectory
         .appendingPathComponent("splashgui-quarantine-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1931,7 +1984,7 @@ func checkCacheRefreshAndQuarantine() {
             && blocked.lastSaveError != nil && intact,
           "load \(blocked.lastLoadError ?? "nil") save \(blocked.lastSaveError ?? "nil")")
 
-    // The reassembler's truncation flag: an empty delta at the cap must not flag it —
+    // The reassembler's truncation flag: an empty delta at the cap must not flag it --
     // engines send empty content deltas between real chunks.
     let capped = SSEReassembler(cap: 8)
     let c1 = lgJSON(["choices": [["delta": ["content": "12345678"]]]])
@@ -1961,7 +2014,7 @@ func checkCacheRefreshAndQuarantine() {
     srv.ingest(Data("x".utf8), which: 1)   // still no line end: the old carry is dropped
     check("runaway unterminated carry is dropped with a note",
           srv.logLines.contains { $0.contains("dropped") }, "\(srv.logLines.suffix(2))")
-    // note() persists to server.log while a run has the file open — sleep/wake proxy
+    // note() persists to server.log while a run has the file open -- sleep/wake proxy
     // rebuild notes must survive on disk for post-hoc diagnosis; ring-only when none is.
     let noteFile = FileManager.default.temporaryDirectory
         .appendingPathComponent("splashgui-note-test-\(UUID().uuidString).log")
@@ -2071,7 +2124,7 @@ func checkStockImport() {
             && c.modelProfiles[stock.model]?.strictThinking == "on"
             && c.modelProfiles[stock.model]?.loopAdapter == "o/r:f")
 
-    // Absent flags are the stock app's UNSET, whose engine defaults differ from this app's —
+    // Absent flags are the stock app's UNSET, whose engine defaults differ from this app's --
     // they must leave this app's values alone (port, persistent cache) but say so for port.
     let bare = StockImport.apply(StockSplashConfig(model: B, launchOptions: [:], localModels: [], efforts: [:]), to: base)
     check("an absent flag keeps this app's default",
@@ -2114,7 +2167,7 @@ func checkStockImport() {
 
     // A lone --ple-memory (a real stock case) sets a per-model knob and nothing Auto covers.
     // Since schema 8 the knobs are profile fields, so the import must still snapshot the profile
-    // — and Auto stays on, because no max-context/memory/kv/cache flag was present.
+    // -- and Auto stays on, because no max-context/memory/kv/cache flag was present.
     var knobOnly = StockSplashConfig()
     knobOnly.model = A
     knobOnly.launchOptions = ["--ple-memory": "2G"]
@@ -2135,7 +2188,7 @@ func checkStockImport() {
           "profile pleFileCache=\(String(describing: fcr.config.modelProfiles[A]?.pleFileCache)) auto=\(fcr.config.run.auto)")
 
     // Engine 1.8.1's new spellings: strict-thinking's auto MODE, ple-file-cache's "on" spelling,
-    // and the GPU-share knob (global, validated against protocol.py's 50–100 floor — a bad value
+    // and the GPU-share knob (global, validated against protocol.py's 50–100 floor -- a bad value
     // skips the way --port's does). The two mode flags ride the imported model's profile.
     var strictAuto = StockSplashConfig()
     strictAuto.model = A
@@ -2196,7 +2249,7 @@ func lgWaitUntil(_ seconds: TimeInterval = 4, _ cond: () -> Bool) -> Bool {
     return cond()
 }
 
-// Like lgWaitUntil but pumps RunLoop.main, so MAIN-ACTOR work can progress while we wait —
+// Like lgWaitUntil but pumps RunLoop.main, so MAIN-ACTOR work can progress while we wait --
 // required for conditions that depend on @MainActor Tasks (AppModel's start/settle Tasks).
 // Plain usleep() starves them: the wait itself is the reason the condition never turns true.
 @MainActor
@@ -2397,7 +2450,7 @@ func checkLoggingStore() {
           jl.split(separator: "\n").count == 2
             && SessionLog.decodeLine(String(jl.split(separator: "\n").last!))?.model == "m")
     // Boundary-day records (mutation-tested 2026-12-07): the day-file pre-filter keeps a whole
-    // day, so only the exact-ts filter can drop same-day records outside [from, to] — and it
+    // day, so only the exact-ts filter can drop same-day records outside [from, to] -- and it
     // must not drop the boundary day itself. Anchored at local noon: every offset stays on a
     // known calendar day no matter when the harness runs.
     let tmp2 = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -2533,7 +2586,7 @@ func checkPerformanceLog() {
 
 // Sleep/wake recovery, deterministically: simulateListenerFailure reproduces what macOS does
 // when it fails the listener across sleep (listener dies, handler sees .failed), because the
-// real failure is intermittent — a green UAT cycle proves nothing by itself.
+// real failure is intermittent -- a green UAT cycle proves nothing by itself.
 func checkProxyListenerRecovery() {
     guard let pub = SessionProxy.pickInternalPort(publicPort: 43000 + Int.random(in: 0..<900)),
           let internalPort = SessionProxy.pickInternalPort(publicPort: pub) else {
@@ -2583,7 +2636,7 @@ func checkProxyListenerRecovery() {
     let engine2 = try? FakeEngine(port: internal2)
     engine2?.start()
     proxy2.start()
-    // .ready arrives async on the proxy queue and resets the attempt counter — wait for the
+    // .ready arrives async on the proxy queue and resets the attempt counter -- wait for the
     // listener to actually serve before firing, or a mid-burst reset keeps the ladder from
     // ever reaching give-up.
     _ = lgWaitUntil(3) { lgRequest("http://127.0.0.1:\(pub2)/status") != nil }
@@ -2816,7 +2869,7 @@ func checkProxyCaps() {
     }
 
     // M2/M3: a request declaring a content-length just over the 8 MiB bodyCap, trickled in
-    // small writes, must stop buffering at the cap and keep the prefix marked truncated — while the
+    // small writes, must stop buffering at the cap and keep the prefix marked truncated -- while the
     // client is still proxied (the engine answers once it has the full declared body).
     guard let pub = SessionProxy.pickInternalPort(publicPort: 43000 + Int.random(in: 0..<1000)),
           let internalPort = SessionProxy.pickInternalPort(publicPort: pub) else {
@@ -2871,7 +2924,7 @@ func checkProxyCaps() {
     engine?.stop()
     try? FileManager.default.removeItem(at: tmp)
 
-    // M4: policy liveness on a keep-alive connection — one connection, two requests, a policy
+    // M4: policy liveness on a keep-alive connection -- one connection, two requests, a policy
     // flip between them. The first (logLocal on) is recorded; after flipping logLocal off,
     // the second request on the SAME connection must not be recorded.
     guard let pub2 = SessionProxy.pickInternalPort(publicPort: pub + 200),
@@ -2920,7 +2973,7 @@ func checkProxyCaps() {
 // M6: a hand-edited out-of-range port (70000, -1) used to force-unwrap URL(string:) and
 // crash the app at launch via the adopt probe. Now every call reports not-ready/nil.
 // SplashClient is nonisolated, so the async calls run off the main actor while this
-// thread waits — no deadlock.
+// thread waits -- no deadlock.
 func checkClientBadPort() {
     for badPort in [70000, -1] {
         let client = SplashClient(port: badPort)
@@ -2946,7 +2999,7 @@ func checkClientBadPort() {
 // M5: start() spawns a Task that stop() must be able to void. The seam IS drivable here:
 // a listener that accepts but never answers suspends probePort inside the start Task, and
 // stop() lands in that window. After the probe returns, the generation/cancel guard must
-// bail before server.launch — the observable is the bail note plus no engine process.
+// bail before server.launch -- the observable is the bail note plus no engine process.
 @MainActor
 func checkStartStopRace() {
     guard let p = SessionProxy.pickInternalPort(publicPort: 42000 + Int.random(in: 0..<5000)) else {
@@ -2987,8 +3040,8 @@ func checkStartStopRace() {
 
 // MARK: - start-failure surfacing (pure)
 
-// Session 9 (owner): a failed start reads "Failed" with the reason — footer, toolbar slot,
-// taskbar — instead of the plain "Stopped" a user stop reads as. The phase carries the
+// Session 9 (owner): a failed start reads "Failed" with the reason -- footer, toolbar slot,
+// taskbar -- instead of the plain "Stopped" a user stop reads as. The phase carries the
 // reason; these pin the pure half: the error-line extraction that feeds failureHint's
 // fallback, and the start gate from .failed.
 @MainActor
@@ -3016,7 +3069,7 @@ func checkFailureSurfacing() {
     check("failure reason is nil when no line carries an error marker",
           AppModel.lastErrorLine(from: ["Downloading x: 1 of 2 GB (50%)",
                                         "Kernel policy: default"]) == nil)
-    // The gate: a failed start offers Start again — the phase carries the reason; canStart
+    // The gate: a failed start offers Start again -- the phase carries the reason; canStart
     // must not strand the user on the failure screen.
     let m = AppModel()
     m.phase = .failed("boom")
@@ -3042,7 +3095,7 @@ func checkAppUpdater() {
         if let digest { a["digest"] = digest }
         return [a]
     }
-    // Only our own tag scheme resolves — an engine-style or foreign tag must never become an update.
+    // Only our own tag scheme resolves -- an engine-style or foreign tag must never become an update.
     check("app update tag parses only the splashgui/v scheme",
           AppUpdater.version(tagName: "splashgui/v1.7.0") == "1.7.0"
             && AppUpdater.version(tagName: "v1.7.0") == nil
@@ -3076,11 +3129,11 @@ func checkAppUpdater() {
 
 // MARK: - wave-2 X1: schemaVersion absent-key migration, save errors, pin-override sanitization
 
-// M10: a keyless config (pre-1.0 Splashpad or hand-edited) must run the WHOLE ladder —
+// M10: a keyless config (pre-1.0 Splashpad or hand-edited) must run the WHOLE ladder --
 // the old decoder substituted the stored default 6 for an absent key, which made the
 // ladder's `?? 1` guards dead and skipped migrations 2–6.
 // L11: save failures must surface via lastSaveError, not be swallowed by try?.
-// L4: the engine-override triple is sanitized — path-shaping characters mean no override.
+// L4: the engine-override triple is sanitized -- path-shaping characters mean no override.
 func checkX1Wave2() {
     // M10 THE key case: the dict is built MINUS the schemaVersion key (the :622 fixture
     // style), so the decoder's absent-key path is what is under test.
@@ -3253,14 +3306,14 @@ func checkX1Wave2() {
           TaskbarStat.prefill.barLabel == "" && TaskbarStat.decode.barLabel == ""
             && TaskbarStat.prefill.unit == "tk/s" && TaskbarStat.decode.unit == "tk/s")
     // The menu's toggle set (owner, 2026-12-08): the four settled pairs keep toggles; the
-    // singles (Fans/Scheduler/TTFT/Cache hit) dropped theirs and are drop-down rows only —
+    // singles (Fans/Scheduler/TTFT/Cache hit) dropped theirs and are drop-down rows only --
     // a stale saved id for those never renders in the bar.
     check("taskbar menu: four pair toggles in bar order (context/memory leads); singles dropdown-only",
           TaskbarStat.menuGroups == [.pair(.context, .memory), .pair(.prefill, .decode),
                                      .pair(.cpu, .gpu), .pair(.power, .temp)],
           "menu=\(TaskbarStat.menuGroups.map { $0.title })")
     // Uniform title grid: every stat's cell (prefix + right-aligned numeric field + unit) must
-    // fit inside cellWidth, and the one-letter prefixes must be unique — a shared letter makes
+    // fit inside cellWidth, and the one-letter prefixes must be unique -- a shared letter makes
     // two stats read alike in the bar. Prefill/decode carry no letter (their tk/s unit names
     // them). The controller pads each cell to its stat's barCellWidth (cellWidth, or +1 for the
     // prefill/decode pair) so all numeric columns land on the same character position within a
@@ -3299,13 +3352,13 @@ func checkX1Wave2() {
     check("taskbar collapse: per-stat data gates",
           has(.prefill, serverReady: true, isPre: true)
             && has(.decode, serverReady: true, isDec: true)
-            && !has(.decode, serverReady: true)   // ready but not decoding — the gauge reads 0
+            && !has(.decode, serverReady: true)   // ready but not decoding -- the gauge reads 0
             && !has(.prefill, serverReady: true)  // ready but idle (the phase gate, not gauge nil)
             && has(.context, serverReady: true, status: true)
             && has(.ttft, ttft: 842)
             && !has(.status))
     // Continuous batching: a prefill batch and decode steps coexist, so BOTH cells must stay
-    // (the single-stage flag collapsed the other phase's cell — owner, session 13).
+    // (the single-stage flag collapsed the other phase's cell -- owner, session 13).
     check("taskbar collapse: prefill and decode cells coexist under continuous batching",
           has(.prefill, serverReady: true, isPre: true, isDec: true)
             && has(.decode, serverReady: true, isPre: true, isDec: true))

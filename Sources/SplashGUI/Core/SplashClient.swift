@@ -92,10 +92,10 @@ struct StatusSnapshot {
     var prefilling: Int? { int("scheduler", "prefilling") }
     var decoding: Int? { int("scheduler", "decoding") }
 
-    // memory_actual — engine-side peak (the only one the Status tab charts).
+    // memory_actual -- engine-side peak (the only one the Status tab charts).
     var memActualPeak: Int? { int("memory_actual", "peak_bytes") }
 
-    // memory_governor — charged vs the hard budget, plus backpressure state.
+    // memory_governor -- charged vs the hard budget, plus backpressure state.
     var govLimit: Int? { int("memory_governor", "limit_bytes") }
     var govCharged: Int? { int("memory_governor", "charged_bytes") }
     var govHeadroom: Int? { int("memory_governor", "headroom_bytes") }
@@ -103,7 +103,7 @@ struct StatusSnapshot {
     var govDeniedReservations: Int? { int("memory_governor", "denied_reservations") }
     var govSystemPressure: String? { string("memory_governor", "system_pressure") }
 
-    // The engine's per-account budget usage — the chunks the Splash budget bar segments by.
+    // The engine's per-account budget usage -- the chunks the Splash budget bar segments by.
     struct GovernorAccount {
         let name: String
         let currentBytes: Int

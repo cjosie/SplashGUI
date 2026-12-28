@@ -44,7 +44,7 @@ struct RunConfig: Codable, Equatable {
     var verifyRowsAll: Bool = false
     // An additional API model name (e.g. qwen27) so client configs stay short and stable across
     // quants. It names this model, so it swaps with the profile like the serve fields. Setting a
-    // name IS choosing the name to serve under: responses report it (session 12 — no toggle).
+    // name IS choosing the name to serve under: responses report it (session 12 -- no toggle).
     var servedModelName: String = ""
     // The arch-specific memory knobs: PLE and sparse-KV belong to Qwen3.8-Flash-Next GGUFs, expert
     // slots to MoE rows. The Model tab shows only what the selected model has, and the launch path
@@ -55,11 +55,11 @@ struct RunConfig: Codable, Equatable {
     // Read a PLE model's streamed-table rows through the macOS file cache (serve
     // --ple-file-cache): "off" / "auto" / "on", "auto" the engine's default since 1.8.1 (an
     // MLX checkpoint's table on a Mac of 48 GB or more while its file cache is above its
-    // floor; off elsewhere). Same ple_table gate as pleMemory.
+    // floor; off elsewhere). Same streamed_table gate as pleMemory (ple_table before engine 1.9.3).
     var pleFileCache: String = "auto"
     // Read a MoE model's streamed-expert reads through the macOS file cache while memory
     // pressure is normal (serve --expert-file-cache, engine 1.9.1): "off" / "on", "off" the
-    // engine default — on keeps expert-file pages as reclaimable cache outside --max-memory,
+    // engine default -- on keeps expert-file pages as reclaimable cache outside --max-memory,
     // so a recently-read expert costs no SSD read. Same experts gate as expertMemory.
     var expertFileCache: String = "off"
     // How this model's weights load (serve --weights): "original" as the files store it, "auto"
@@ -76,7 +76,7 @@ struct RunConfig: Codable, Equatable {
     // Same recurrent-state gate as stateFormat.
     var cachedStates: String = "int8"
     // Activation precision (serve --activations): "" = the engine's per-family default (bf16 for
-    // Inkling-2, Qwen4-35B-A3B and — since 1.9.1 — Muse Glimmer; auto elsewhere), auto rounds to
+    // Inkling-2 since engine 1.9.3; auto elsewhere), auto rounds to
     // 8-bit where the GPU is faster, bf16 keeps bf16 for evaluations/parity. The engine default
     // is a model fact, so this rides the profile.
     var activations: String = ""
@@ -89,18 +89,18 @@ struct RunConfig: Codable, Equatable {
     // "off" the engine's default; auto holds only the requests that offer tools. A
     // thinking-request guard like thinkingTokenBudget, so it rides the profile; the Model tab
     // shows it only where the model's chat format switches reasoning by prompt (the engine's
-    // families command does not report that fact — see capabilityFlags).
+    // families command does not report that fact -- see capabilityFlags).
     var strictThinking: String = "off"
     // A local PEFT LoRA adapter directory (launcher serve --lora, engine 1.8.1): applied at
     // runtime without changing the base weights. Blank is none (the engine default). Model-
-    // specific like loopAdapter — an adapter names a target — so it rides the profile.
+    // specific like loopAdapter -- an adapter names a target -- so it rides the profile.
     var loraDir: String = ""
     // A looped-Qwen4 adapter's folder (serve --loop-adapter, engine 1.7.8): local, or a Hub
     // repository as OWNER/REPO:FOLDER, running its named loop over a Qwen4-35B-A3B target.
     // Blank is none (the engine default). Model-specific like the rest of the profile, and the
     // launch path clears it for a model whose family does not run loops.
     var loopAdapter: String = ""
-    // Engine-wide network and cache options (GLOBAL, not per-model — the opposite of the memory
+    // Engine-wide network and cache options (GLOBAL, not per-model -- the opposite of the memory
     // knobs above). They describe the server, not a model, so they stay in RunConfig and never
     // ride into a ModelProfile. Each surfaces a serve flag the app did not pass before; the
     // set grew with the engine (last addition: --cache-history-spacing in 1.7.6).
@@ -136,7 +136,7 @@ struct RunConfig: Codable, Equatable {
     // ── Schema 10: the full-exposure pass. Every remaining serve option as of engine 1.7.4,
     // split by the
     // (b)/(c) ownership rule: what describes a model rides the profile (weights, stateFormat,
-    // cachedStates, activations, thinkingEndText — below with the other per-model fields); what
+    // cachedStates, activations, thinkingEndText -- below with the other per-model fields); what
     // describes the server stays here.
     // Serve-default sampling for requests that name none (repeatable --sampling-default
     // NAME=VALUE; NAME is one of the engine's seven SAMPLING_FIELDS). Empty entries dropped at
@@ -150,7 +150,7 @@ struct RunConfig: Codable, Equatable {
     var reasoningEffortOverride: String = ""
     // A Jinja chat template that renders every request in place of the model's own, read once at
     // serve start (serve --chat-template-file). Blank = the model's. A server-wide override, so
-    // it does not ride the profile — but it must be cleared with the rest when it goes blank.
+    // it does not ride the profile -- but it must be cleared with the rest when it goes blank.
     var chatTemplateFile: String = ""
     // HTTP request body cap (serve --max-request-size, e.g. 128M). Blank = engine default (128M).
     var maxRequestSize: String = ""
@@ -162,8 +162,8 @@ struct RunConfig: Codable, Equatable {
     // Grace for running requests on stop (serve --shutdown-timeout; seconds or s, max 15; 0/off
     // ends at once). Blank = engine default (5s).
     var shutdownTimeout: String = ""
-    // Requests admitted at once, running or waiting; more get 503 (serve --queue-size). Blank =
-    // the engine default since 1.9.1: Auto — twice maxConcurrentRequests, at least 32.
+    // Requests admitted at once, running or waiting; more get 503 (serve --queue-size). Explicit
+    // values are 1–3000 since engine 1.9.3. Blank = Auto -- twice maxConcurrentRequests, at least 32.
     var queueSize: String = ""
     // Requests the engine runs at once, 1–64 since engine 1.9.1 (was 1–8). Blank = 4.
     var maxConcurrentRequests: String = ""
@@ -176,7 +176,7 @@ struct RunConfig: Codable, Equatable {
     // Let the Mac sleep while requests run (serve --allow-idle-sleep). Off keeps it awake.
     var allowIdleSleep: Bool = false
     // nil = a pre-versioning config (pre-1.0 Splashpad or hand-edited): the migration ladder
-    // reads it as 1 and brings it current. The decoder must keep an absent key nil —
+    // reads it as 1 and brings it current. The decoder must keep an absent key nil --
     // substituting a stored default here would make the ladder's `?? 1` guards dead and
     // keyless configs would skip migrations 2–6.
     var schemaVersion: Int?
@@ -185,8 +185,8 @@ struct RunConfig: Codable, Equatable {
     init() {}
 
     // Explicit decoder: a config.json written by an older build lacks the fields added since,
-    // and the synthesized one throws on a missing key, which would drop the whole config —
-    // per-model profiles with it — back to factory defaults.
+    // and the synthesized one throws on a missing key, which would drop the whole config --
+    // per-model profiles with it -- back to factory defaults.
     enum CodingKeys: String, CodingKey {
         case modelID, port, auto, maxContext, maxMemory, kvFormat, maxCacheDisk
         case languageOnly, decodeShare, showWebUI, lanAccess, defaultReasoningEffort
@@ -331,7 +331,7 @@ struct RunConfig: Codable, Equatable {
 
 // Schema 14 turned two booleans (--ple-file-cache, --strict-thinking) into mode strings; a
 // config written before that carries a JSON boolean under the key, which decoding as a String
-// would throw on — dropping the whole config to factory. This maps the legacy values onto the
+// would throw on -- dropping the whole config to factory. This maps the legacy values onto the
 // modes: an untouched false meant "the engine's default", which for --ple-file-cache 1.8.1
 // flipped off→auto, while --strict-thinking's default stayed off.
 fileprivate func decodeMode<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K,
@@ -342,10 +342,9 @@ fileprivate func decodeMode<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key:
     return fallback
 }
 
-// The app's shipped starting point: the thinking-mode sampling every model in the catalog's card
-// recommends (the catalog's cards publish 1.0 / 0.95 / 20 / min_p 0 / presence 0, and the GGUFs carry it
-// as general.sampling.*). These values reach Splash through the client configs the Provider
-// tab writes — the app itself sends no requests.
+// The app's shipped starting point is each catalog row's card or engine-family sampling.
+// These values reach Splash through the client configs the Provider tab writes -- the app
+// itself sends no requests.
 struct SamplingDefaults: Codable, Equatable {
     var temperature: Double = 1.0
     var topP: Double = 0.95
@@ -425,7 +424,7 @@ struct ModelProfile: Codable, Equatable {
     var cachedStates: String = "int8"
     var activations: String = ""
     var thinkingEndText: String = ""
-    // Schema 11 (engine 1.7.8): the finish-thinking guard and the loop adapter — see RunConfig.
+    // Schema 11 (engine 1.7.8): the finish-thinking guard and the loop adapter -- see RunConfig.
     // Schema 14 (engine 1.8.1): the guard became a mode string, and the LoRA adapter directory
     // joined as a model-specific field.
     var strictThinking: String = "off"
@@ -433,7 +432,7 @@ struct ModelProfile: Codable, Equatable {
     var loraDir: String = ""
 
     // Tolerant decoder (the Codable trap): profiles saved before `auto` existed must decode
-    // with it at its default, not throw — a nested failure drops the whole config to factory.
+    // with it at its default, not throw -- a nested failure drops the whole config to factory.
     init() {}
 
     init(sampling: SamplingDefaults, auto: Bool, maxContext: String,
@@ -540,7 +539,7 @@ struct GrantedSettings: Codable, Equatable {
 }
 
 // A model the user keeps in the picker: a saved Hub ID or a local GGUF/MLX file. The id IS the
-// model ID the app already flows everywhere — profile key, picker selection, client configs —
+// model ID the app already flows everywhere -- profile key, picker selection, client configs --
 // so per-model settings keep working without special cases. Local entries carry the paths as
 // plain strings: the app is not sandboxed, so no bookmarks.
 struct SavedModel: Codable, Identifiable, Equatable {
@@ -564,7 +563,7 @@ struct SavedModel: Codable, Identifiable, Equatable {
     }
 
     // Tolerant decoder (the Codable trap): it applies per element, so one entry written by a
-    // future build must not throw the whole saved list — and with it the config — to factory.
+    // future build must not throw the whole saved list -- and with it the config -- to factory.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
@@ -643,7 +642,7 @@ struct SavedModel: Codable, Identifiable, Equatable {
     }
 
     // Keeps [A-Za-z0-9._-], maps everything else to "-", collapses runs of "-" and ".", trims to
-    // an alphanumeric-or-underscore on both ends, and drops a ".git" ending — the exact refusals
+    // an alphanumeric-or-underscore on both ends, and drops a ".git" ending -- the exact refusals
     // validID checks, so a sanitized segment is always a valid repo segment.
     static func sanitizeSegment(_ s: String) -> String {
         var out = ""
@@ -692,17 +691,17 @@ struct AppConfig: Codable, Equatable {
     // in seconds and the poll ticks once a second; 1/5/10 are the offered choices.
     var performanceLoggingEnabled: Bool = false
     var performanceLogInterval: Int = 5
-    // Hardware stats (macmon module) — OFF by default and never auto-installed: flipping this
+    // Hardware stats (macmon module) -- OFF by default and never auto-installed: flipping this
     // true only ever comes from the Status tab's Enable/Install button, which is the consent
     // action (see Macmon.swift's OPTIONAL MODULE rule). Launching with it true re-starts the
     // sampler from an already-installed binary; it cannot download.
     var hardwareStatsEnabled: Bool = false
-    // Taskbar widget (menu bar readout) — OFF by default. Display-only: the widget reads
+    // Taskbar widget (menu bar readout) -- OFF by default. Display-only: the widget reads
     // AppModel state and HardwareSampler but can never launch or install macmon (the hardware
     // section stays gated on the Status tab's consent path). `taskbarStats` is the Set of stat
     // ids shown in the compact menu-bar TITLE; every stat NOT in it lives in the drop-down, so
     // no stat is ever hidden entirely. The two lights (serve + memory pressure) are always shown
-    // and are not part of this set. Stats are toggled in groups (TaskbarStat.barGroups) — a pair
+    // and are not part of this set. Stats are toggled in groups (TaskbarStat.barGroups) -- a pair
     // is stored as both ids present or both absent. Absent = the small default bar set (the master
     // flag is the off switch).
     var taskbarEnabled: Bool = false
@@ -755,7 +754,7 @@ struct AppConfig: Codable, Equatable {
         guard !engineVersionOverride.isEmpty, !engineURLOverride.isEmpty,
               !engineSHA256Override.isEmpty else { return nil }
         // The version is interpolated into managed directory names (EngineInstaller.dirName),
-        // so a slash, ".." or a leading dot could steer the install outside engineRoot —
+        // so a slash, ".." or a leading dot could steer the install outside engineRoot --
         // treat it as no override, like the empty check above.
         guard !engineVersionOverride.contains("/"), !engineVersionOverride.contains(".."),
               !engineVersionOverride.hasPrefix(".") else { return nil }
@@ -812,7 +811,7 @@ struct CatalogModel: Identifiable, Equatable {
     // nil = the repository's default branch (unpinned). Passed as serve --revision.
     var revision: String? = nil
     // The GGUF the engine links into assembly target/, and the sha256 Hugging Face publishes for
-    // it (the LFS oid) — the same digest the engine records in model.json, which the pre-flight
+    // it (the LFS oid) -- the same digest the engine records in model.json, which the pre-flight
     // check compares against.
     var targetFile: String? = nil
     var sha256: String? = nil
@@ -820,65 +819,65 @@ struct CatalogModel: Identifiable, Equatable {
     // guessed from the model name. Read from the HF cards 2026-10-29 (unsloth/Qwen3.8-27B-GGUF
     // and prism-ml/Ternary-Bonsai-2-27B-gguf Best Practices): both publish the thinking-mode set
     // below; the GGUFs carry temp/top_p/top_k as general.sampling.*. Engine 1.5.0 accepts every
-    // card value — presence penalty and min_p are applied; only logit_bias is refused.
+    // card value -- presence penalty and min_p are applied; only logit_bias is refused.
     var cardTemperature: Double = 1.0
     var cardTopP: Double = 0.95
     var cardTopK: Int = 20
     var cardPresencePenalty: Double = 0
     var cardMinP: Double = 0
     // The same card's non-thinking set, relevant when reasoning effort is `none`. Offered as a
-    // link, never applied automatically — effort is a serve-wide flag while sampling is per-request.
+    // link, never applied automatically -- effort is a serve-wide flag while sampling is per-request.
     var cardOffTemperature: Double = 0.7
     var cardOffTopP: Double = 0.80
     var cardOffTopK: Int = 20
     var cardOffPresencePenalty: Double = 1.5
     var cardOffMinP: Double = 0
-    // Reasoning levels this model accepts; nil = all of them. Bonsai's card: defaults to xhigh,
-    // medium for shorter answers, and `low` is NOT supported (it behaves like xhigh).
+    // Reasoning levels this model offers; nil = every level the API accepts. Curated lists
+    // exclude levels the engine aliases or cannot turn off (Bonsai, Muse Glimmer, Mistral 5).
     var supportedEfforts: [String]? = nil
     var cardEffortNote: String = "The card recommends thinking mode; leave the effort at model default unless answers run long."
     // Auto's KV-per-token and window constants are measured on this arch only; other rows get
     // nil from autoProfile and the engine sizes itself.
     var qwen27BArch: Bool = false
     // Which arch-specific serve memory knobs this row's model actually has, kept equal to the
-    // engine's arch-derived facts (experts = a MoE layout, held by the A3B / Flash-Next / Flint /
-    // Inkling / Ornith rows; ple_table and sparse_kv = a Flash-Next layout). The harness drift-
-    // guard checks these against `splash families` via `family` below. The Model tab shows a knob
-    // only where its row (or the typed-ID heuristics below) says true.
+    // engine's arch-derived facts (experts = a MoE layout; streamed_table = models with a
+    // streamed token table, including Flash-Next, Qwen4 and Mistral; sparse_kv = Flash-Next
+    // and Qwen4). The harness drift-guard checks these against `splash families` via `family` below.
+    // The Model tab shows a knob only where its row (or the typed-ID heuristics below) says true.
     var supportsPleMemory: Bool = false
     var supportsExpertMemory: Bool = false
     var supportsSparseKvMemory: Bool = false
-    // The family takes --kv-format nvfp4 (Qwen4-35B-A3B alone at the 1.8.0 pin — the 4-bit KV
+    // The family takes --kv-format nvfp4 (Qwen4-35B-A3B alone at the 1.8.0 pin -- the 4-bit KV
     // its attention was trained with, ~0.58× int8's memory; the engine refuses it elsewhere).
     // The engine's families report carries it as each family's kv_formats list since 1.8.0;
     // the harness drift-guard checks this curated fact against it when the engine reports it.
     var supportsNvfp4: Bool = false
-    // The family takes --kv-format q4_gs32_zpf16 (Muse Glimmer alone at the 1.9.1 pin — the 4-bit
+    // The family takes --kv-format q4_gs32_zpf16 (Muse Glimmer alone at the 1.9.1 pin -- the 4-bit
     // KV its attention was trained with, sliding windows staying bf16). Same kv_formats source
     // and drift-guard treatment as supportsNvfp4.
     var supportsQ4Kv: Bool = false
-    // The family has a recurrent (GDN) state — the engine's recurrent_state fact — which
+    // The family has a recurrent (GDN) state -- the engine's recurrent_state fact -- which
     // --state-format and --cached-states act on. The harness drift-guard checks it against
     // `splash families` like the three above.
     var supportsRecurrentState: Bool = false
     // The engine's family name for this row (install/families.py FAMILIES). The profile-test
     // harness runs `splash families` and asserts the supports* facts above equal the
     // engine's fact for this family, so they are the engine's truth, not a name guess. Empty for
-    // a stock model with no engine family (Ternary-Bonsai: a rotated-PQ2_0 dense Qwen) — its
+    // a stock model with no engine family (Ternary-Bonsai: a rotated-PQ2_0 dense Qwen) -- its
     // facts stay curated here and are exempt from the drift-guard.
     var family: String = ""
 
     // The knobs that apply to a model ID, resolved from the engine's arch truth (EngineFacts):
     // the installed model's recorded family, else this catalog row's family. A typed model not yet
-    // on disk has an unknown arch, so all knobs are offered — --expert-memory and friends are inert
+    // on disk has an unknown arch, so all knobs are offered -- --expert-memory and friends are inert
     // for a model that lacks them, so a wrong knob degrades quietly until the model is installed
     // and its family is known. No engine installed: catalog rows fall back to their curated facts
     // (harness-asserted equal to the engine's), and an unknown typed ID still shows all knobs.
     // Cached per model ID on the engine-version key (same pattern as EngineFacts.families):
     // callers would otherwise re-read the model's model.json from disk on every call. The
     // engine-version key is not the whole story:
-    // a model's install state changes without the version changing — a download that just
-    // finished makes installedFamily resolve for it — so AppModel clears the cache at download
+    // a model's install state changes without the version changing -- a download that just
+    // finished makes installedFamily resolve for it -- so AppModel clears the cache at download
     // completion (invalidateKnobsCache). The harness resets nothing (fresh process per run).
     // Internal (not private) so the harness can assert on the entries.
     static var knobsCache: (key: String, values: [String: EngineFacts.Knobs])?
@@ -915,10 +914,11 @@ struct CatalogModel: Identifiable, Equatable {
 
     // The two engine-1.7.8 options' family facts, which the engine's families command does not
     // report (they live in install/families.py, curated here at the 1.8.0 pin, re-verified
-    // unchanged): prompt_switches_reasoning belongs to the QWEN chat format — all five Qwen
-    // families; Flint and Inkling-2-Mini reason another way — and loops is Qwen4-35B-A3B's alone.
+    // unchanged): prompt_switches_reasoning belongs to the QWEN chat format -- all five Qwen
+    // families; Flint and Inkling-2-Mini reason another way, and Muse Glimmer and Mistral 5
+    // open their own reasoning -- and loops is Qwen4-35B-A3B's alone.
     // (Engine 1.8.0 moved --thinking-token-budget/--thinking-end-text to a derived thinking_budget
-    // fact that is true for every family — prompt-switching or think-start tokens — so those two
+    // fact that is true for every family -- prompt-switching or think-start tokens -- so those two
     // fields need no gate.) Resolution mirrors
     // computeMemoryKnobs: the installed model's recorded family, else the catalog row's family;
     // a typed ID not yet on disk gets both, since the flags are inert where the fact is missing
@@ -988,8 +988,8 @@ struct CatalogModel: Identifiable, Equatable {
     }
 
     // The catalog IS Splash's own suggested list (install/suggested-models.tsv as shipped by
-    // engine 1.9.1): same order (best first), same facts. The note line carries the tsv's
-    // MEMORY / SIZE / ABOUT columns verbatim in meaning — SIZE is the vendor's download figure
+    // engine 1.9.3): same order (best first), same facts. The note line carries the tsv's
+    // MEMORY / SIZE / ABOUT columns verbatim in meaning -- SIZE is the vendor's download figure
     // including the vision projector and DFlash2 draft (the auto-profile's weight basis), and
     // MEMORY feeds fitsThisMac directly, so note and the too-large warning agree by
     // construction. Re-sync on every engine pin bump; the profile-test harness diffs IDs,
@@ -1041,12 +1041,35 @@ struct CatalogModel: Identifiable, Equatable {
                      qwen27BArch: true, supportsRecurrentState: true, family: "Qwen3.8-27B"),
         CatalogModel(id: "meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K", label: "Muse-Glimmer-1.5-30B INT4-Q4_K",
                      note: "for 36 GB Macs · 23 GB download · Images, 1M-token context",
-                     approxBytes: 23_000_000_000, memoryGB: 36, supportsQ4Kv: true,
+                     approxBytes: 23_000_000_000, memoryGB: 36,
+                     supportedEfforts: ["low", "medium", "high", "xhigh"], supportsQ4Kv: true,
                      family: "Muse-Glimmer-1.5-30B"),
         CatalogModel(id: "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit", label: "Muse-Glimmer-1.5-30B MLX 4-bit",
                      note: "for 36 GB Macs · 25 GB download · Images, 1M-token context",
-                     approxBytes: 25_000_000_000, memoryGB: 36, supportsQ4Kv: true,
+                     approxBytes: 25_000_000_000, memoryGB: 36,
+                     supportedEfforts: ["low", "medium", "high", "xhigh"], supportsQ4Kv: true,
                      family: "Muse-Glimmer-1.5-30B"),
+        CatalogModel(id: "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp", label: "Mistral-5-Nano MLX oQ4e-mtp",
+                     note: "for 96 GB Macs · 60 GB download · Text and images",
+                     approxBytes: 60_000_000_000, memoryGB: 96,
+                     cardTopP: 1.0, cardTopK: 0, cardMinP: 0.005,
+                     supportedEfforts: ["low", "high", "max"],
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsRecurrentState: true,
+                     family: "NemoChonk-Nano-95B-A7B"),
+        CatalogModel(id: "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ3_XXS", label: "Mistral-5-Nano GGUF IQ3_XXS",
+                     note: "for 48 GB Macs · 42 GB download · Text and images",
+                     approxBytes: 42_000_000_000, memoryGB: 48,
+                     cardTopP: 1.0, cardTopK: 0, cardMinP: 0.005,
+                     supportedEfforts: ["low", "high", "max"],
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsRecurrentState: true,
+                     family: "NemoChonk-Nano-95B-A7B"),
+        CatalogModel(id: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS", label: "Mistral-5-Nano GGUF UD-IQ2_XXS",
+                     note: "for 36 GB Macs · 31 GB download · Text and images",
+                     approxBytes: 31_000_000_000, memoryGB: 36,
+                     cardTopP: 1.0, cardTopK: 0, cardMinP: 0.005,
+                     supportedEfforts: ["low", "high", "max"],
+                     supportsPleMemory: true, supportsExpertMemory: true, supportsRecurrentState: true,
+                     family: "NemoChonk-Nano-95B-A7B"),
         CatalogModel(id: "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_S", label: "Qwen3.8-Flash-Next IQ3_S",
                      note: "for 96 GB Macs · 86 GB download · Most capable",
                      approxBytes: 86_000_000_000, memoryGB: 96,
@@ -1067,8 +1090,8 @@ struct CatalogModel: Identifiable, Equatable {
                      approxBytes: 26_000_000_000, memoryGB: 48, supportsExpertMemory: true,
                      family: "Flint"),
         CatalogModel(id: "mlx-community/flint-mixed-3-4bit", label: "Flint MLX 3-4bit",
-                     note: "for 36 GB Macs · 18 GB download · Text only",
-                     approxBytes: 18_000_000_000, memoryGB: 36, supportsExpertMemory: true,
+                     note: "for 36 GB Macs · 19 GB download · Text only",
+                     approxBytes: 19_000_000_000, memoryGB: 36, supportsExpertMemory: true,
                      family: "Flint"),
         CatalogModel(id: "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M", label: "Inkling-2-Mini Q4_K_M",
                      note: "for 36 GB Macs · 18 GB download · Agentic all-rounder",
@@ -1126,13 +1149,13 @@ final class ConfigStore {
     static let shared = ConfigStore()
 
     // The last save's failure, if any: set when encode or write throws, cleared by a
-    // successful save. AppModel surfaces it — saves used to swallow failures with try?.
+    // successful save. AppModel surfaces it -- saves used to swallow failures with try?.
     private(set) var lastSaveError: String?
     // The last load's failure, if any: set when a config file exists but won't decode. AppModel
     // surfaces it, so a corrupt hand-edit is visible instead of being silently replaced.
     private(set) var lastLoadError: String?
     // Set when a corrupt config could NOT be moved aside: saving is blocked for the session so
-    // the debounced save cannot overwrite the only copy of the file — the exact bug the
+    // the debounced save cannot overwrite the only copy of the file -- the exact bug the
     // quarantine exists to prevent.
     private(set) var saveBlocked = false
 
@@ -1155,7 +1178,7 @@ final class ConfigStore {
             do {
                 try FileManager.default.moveItem(at: fileURL, to: corruptURL)
                 // Guided recovery (owner, session 20): the old message named the file but not
-                // the fix — the kept-old-copy user who hits this had no idea the restore is one
+                // the fix -- the kept-old-copy user who hits this had no idea the restore is one
                 // mv away. The banner wraps, so the full recipe fits.
                 lastLoadError = "config.json could not be decoded; moved aside as \(corruptURL.lastPathComponent). "
                     + "This session runs on default settings. To recover: quit all SplashGUI copies, then in "
@@ -1163,7 +1186,7 @@ final class ConfigStore {
                     + "and open the newest SplashGUI."
             } catch {
                 // The quarantine failed: report that honestly and block saving for the session,
-                // or the next debounced save would overwrite the only copy — the exact bug the
+                // or the next debounced save would overwrite the only copy -- the exact bug the
                 // quarantine exists to prevent.
                 lastLoadError = "config.json could not be decoded, and moving it aside failed "
                     + "(\(error.localizedDescription)). Saving is disabled this session so the file is not overwritten."
@@ -1222,7 +1245,7 @@ final class ConfigStore {
                 && (cfg.run.maxCacheDisk == RunConfig().maxCacheDisk || RunConfig.isAuto(cfg.run.maxCacheDisk))
             cfg.run.auto = allAuto
             if !allAuto && RunConfig.isAuto(cfg.run.kvFormat) {
-                // The KV picker no longer has an Auto segment — resolve what Auto would
+                // The KV picker no longer has an Auto segment -- resolve what Auto would
                 // have picked once, so the typed set is complete.
                 let id = cfg.run.modelID
                 let weights = CatalogModel.catalog.first { $0.id == id }?.weightsBytes
@@ -1267,13 +1290,13 @@ final class ConfigStore {
             // The Serve/Engine tabs surface engine-wide network/cache/ANE flags (allowed-hosts list,
             // allowed-origins, api-key, max-cache-disk-writes, cache-dir). All are additive with
             // empty defaults that the tolerant decoder already back-fills, so no value needs
-            // rewriting — this step only records that a ≥9 build has seen the config.
+            // rewriting -- this step only records that a ≥9 build has seen the config.
             cfg.run.schemaVersion = 9
         }
         if (cfg.run.schemaVersion ?? 1) < 10 {
             // The full-exposure pass surfaces the last 17 serve options. All are additive with
             // defaults that match the engine's own (the tolerant decoder back-fills them), so no
-            // value needs rewriting — this step only records that a ≥10 build has seen the config.
+            // value needs rewriting -- this step only records that a ≥10 build has seen the config.
             cfg.run.schemaVersion = 10
         }
         if (cfg.run.schemaVersion ?? 1) < 11 {
@@ -1284,13 +1307,13 @@ final class ConfigStore {
             cfg.run.schemaVersion = 11
         }
         if (cfg.run.schemaVersion ?? 1) < 12 {
-            // The taskbar widget is additive with defaults the tolerant decoder back-fills —
+            // The taskbar widget is additive with defaults the tolerant decoder back-fills --
             // this step only records that a ≥12 build has seen the config.
             cfg.run.schemaVersion = 12
         }
         if (cfg.run.schemaVersion ?? 1) < 13 {
             // Engine 1.8.0: --ple-file-cache rides the profile as an additive Bool and
-            // --kv-format gains the nvfp4 choice — both back-filled by the tolerant decoder,
+            // --kv-format gains the nvfp4 choice -- both back-filled by the tolerant decoder,
             // so this step only records that a ≥13 build has seen the config.
             cfg.run.schemaVersion = 13
         }

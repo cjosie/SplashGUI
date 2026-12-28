@@ -3,12 +3,12 @@ import AppKit
 // Menu bar readout (the taskbar widget): an NSStatusItem whose title shows a compact token for
 // each stat kept in the bar, and whose drop-down pairs that title with a fixed two-column
 // readout dashboard (engine stats left, hardware + config rows right) plus the bar toggles.
-// Pure display — the widget reads AppModel's @Published state and HardwareSampler's latest
+// Pure display -- the widget reads AppModel's @Published state and HardwareSampler's latest
 // sample and can never launch or install macmon (hardware consent stays on the Status tab).
 //
 // Lifecycle: created in AppModel.init (inert in the headless harness, where NSApp is nil),
 // shown when config.taskbarEnabled is true, destroyed on toggle-off and at quit. The menu
-// is built once (fixed rows) and retitled each tick — no per-second menu reconstruction,
+// is built once (fixed rows) and retitled each tick -- no per-second menu reconstruction,
 // and no re-adding items while the user has it open.
 
 // Draws the (always two-line) title vertically centered in its frame. The stock NSStatusBarButton
@@ -23,7 +23,7 @@ final class CenteredStatusCell: NSButtonCell {
 }
 
 // A non-interactive menu row: full-strength menu text, inert to the mouse. The stock routes
-// both fail the owner's ask — disabled items grey out even with attributed titles (AppKit
+// both fail the owner's ask -- disabled items grey out even with attributed titles (AppKit
 // forces it), and enabled actionless ones still catch the blue hover highlight.
 final class MenuTextView: NSView {
     private var lines: [String] = []
@@ -58,7 +58,7 @@ final class MenuTextView: NSView {
 
 // A clickable menu row drawn as a light accent-filled rounded box (owner: makes the action
 // rows read as buttons beside the inert readouts). Native menu items cannot carry a background,
-// so these draw and handle their own clicks. The pill hugs its content — the checkmark slot
+// so these draw and handle their own clicks. The pill hugs its content -- the checkmark slot
 // exists only while checked, so toggling resizes the pill (owner).
 final class MenuButtonView: NSView {
     private var titleText: String
@@ -126,7 +126,7 @@ final class MenuButtonView: NSView {
     }
 }
 
-// The readout grid (owner): two columns of static rows — engine-side stats left, hardware stats
+// The readout grid (owner): two columns of static rows -- engine-side stats left, hardware stats
 // right. One custom view keeps the columns aligned and the text full-strength.
 final class ReadoutGridView: NSView {
     private var leftLines: [String] = []
@@ -212,7 +212,7 @@ final class TaskbarController: NSObject {
 
         // Static readouts are custom-drawn views (owner): disabled menu items grey out even
         // with attributed titles, and enabled actionless ones still catch the blue hover.
-        // Custom-view rows are inert — no highlight, no response — at full-strength text.
+        // Custom-view rows are inert -- no highlight, no response -- at full-strength text.
         let headerView = MenuTextView()
         let headerRow = NSMenuItem()
         headerRow.view = headerView
@@ -258,7 +258,7 @@ final class TaskbarController: NSObject {
 
         menu.addItem(.separator())
         // Every action row is a boxed button view now (owner); Quit gives up its ⌘Q key
-        // equivalent — custom-view rows cannot carry one.
+        // equivalent -- custom-view rows cannot carry one.
         let offView = MenuButtonView(title: "Disable taskbar widget") { [weak self] in self?.model.config.taskbarEnabled = false }
         let offRow = NSMenuItem(); offRow.view = offView; menu.addItem(offRow)
         // No Settings… here (owner): the app-name menu already carries it under About.
@@ -289,7 +289,7 @@ final class TaskbarController: NSObject {
         tick()
     }
 
-    // One toggle drives a whole group — a pair adds/removes both of its stats together — which is
+    // One toggle drives a whole group -- a pair adds/removes both of its stats together -- which is
     // what keeps the menu short as the stat count grows.
     private func toggleGroup(at index: Int) {
         guard index >= 0, index < TaskbarStat.menuGroups.count else { return }
@@ -318,7 +318,7 @@ final class TaskbarController: NSObject {
         guard statusItem != nil, menu != nil else { return }
         // Effective bar = the permanent stats plus whatever toggleable stats the saved config
         // opts in. A stale saved id outside those (e.g. "fans" from an older build) never
-        // renders in the bar — there is no toggle for it any more.
+        // renders in the bar -- there is no toggle for it any more.
         let toggleable = Set(TaskbarStat.menuGroups.flatMap { $0.stats })
         let bar = TaskbarStat.parse(model.config.taskbarStats).intersection(toggleable)
 
@@ -329,7 +329,7 @@ final class TaskbarController: NSObject {
         // and does not jitter as values change.
         statusItem?.button?.sizeToFit()
 
-        // The engine's name is Splash (owner) — SplashGUI is the app wrapping it. The served
+        // The engine's name is Splash (owner) -- SplashGUI is the app wrapping it. The served
         // address rides on this line (owner): on the status line a long model name widens the
         // menu past the screen and pushes the address off its end.
         let version = model.engineVersion ?? "not installed"
@@ -355,7 +355,7 @@ final class TaskbarController: NSObject {
     // top, memory-pressure light below) followed by one cell per enabled group. A pair fills both
     // rows (first stat on top, second below); a single fills the top row and leaves the bottom
     // blank. Every cell is padded to a fixed width and the font is monospaced, so the rows line up
-    // column for column and the bar never reflows as values change. The two lights are permanent —
+    // column for column and the bar never reflows as values change. The two lights are permanent --
     // they are the widget's identity, not a toggleable stat.
     private func headline(bar: Set<TaskbarStat>) -> NSAttributedString {
         let font = NSFont.monospacedSystemFont(ofSize: 9, weight: .regular)
@@ -367,7 +367,7 @@ final class TaskbarController: NSObject {
         var bottomCells = ["●"]
 
         for group in TaskbarStat.barGroups {
-            // Every cell is exactly its stat's barCellWidth chars — the base cellWidth for all
+            // Every cell is exactly its stat's barCellWidth chars -- the base cellWidth for all
             // stats but prefill/decode, whose raw 4-digit rate runs one wider and whose idle
             // placeholder pads to match, so a placeholder↔live swap never shifts the bar (owner,
             // session 14). A stat whose data does not exist right now COLLAPSES: its cell is
@@ -377,7 +377,7 @@ final class TaskbarController: NSObject {
             case let .pair(a, b):
                 // Prefill/decode/context never collapse while enabled (owner): an idle row
                 // reads its stat's name and swaps to the live token when it has data. Memory
-                // carries no placeholder — it rides the hardware sample. Placeholders are
+                // carries no placeholder -- it rides the hardware sample. Placeholders are
                 // lowercased for the bar only (owner: long-form words read as shouting in
                 // uppercase; acronyms/units are fine either way). The dropdown keeps the
                 // title-case labels.
@@ -399,7 +399,7 @@ final class TaskbarController: NSObject {
             }
         }
 
-        // One space between cells (owner: two read as ~4 at the bar's size — the cells are
+        // One space between cells (owner: two read as ~4 at the bar's size -- the cells are
         // already right-padded to cellWidth, so the gap only needs to separate, not breathe).
         let topLine = topCells.joined(separator: " ")
         let bottomLine = bottomCells.joined(separator: " ")
@@ -413,7 +413,7 @@ final class TaskbarController: NSObject {
         return attr
     }
 
-    // The collapse rule for one stat, fed from live state — TaskbarStat.hasData owns the logic.
+    // The collapse rule for one stat, fed from live state -- TaskbarStat.hasData owns the logic.
     private func hasData(_ stat: TaskbarStat) -> Bool {
         TaskbarStat.hasData(
             stat,
@@ -427,18 +427,18 @@ final class TaskbarController: NSObject {
 
     // Plain (unstyled) token text for a stat in the bar; the dot is colored after assembly.
     // Grid layout inside the cell: prefix in column 1, raw value right-aligned into its numeric
-    // field, unit suffix hugging the right edge, right-padded to `cellWidth` — every token lands
+    // field, unit suffix hugging the right edge, right-padded to `cellWidth` -- every token lands
     // on the same columns whatever stat sits beside it.
     private func token(_ stat: TaskbarStat) -> String {
         if stat == .status { return "●" }
         var value = barValue(for: stat)
         // The field is the grid's alignment unit; the dropdown carries full precision. TTFT
         // compacts at 1000+ ms. Prefill/decode show their raw tok/s instead (owner, session 14):
-        // a 4-digit rate makes the cell 8 chars ("2000tk/s") — the one-char shift past cellWidth
+        // a 4-digit rate makes the cell 8 chars ("2000tk/s") -- the one-char shift past cellWidth
         // buys parseability over "2ktk/s", which read as one blob at bar size.
         if stat == .ttft, let ms = Int(value), ms >= 1000 { value = "999" }
         if stat == .prefill || stat == .decode, let tps = Int(value), tps >= 10000 {
-            // Raw digits stop at 4 — the owner's clarity regime. Past 10k (unreachable on this
+            // Raw digits stop at 4 -- the owner's clarity regime. Past 10k (unreachable on this
             // machine class) whole-k returns so the cell can never exceed barCellWidth: "12k"
             // + tk/s pads to 8, and the "999+" sentinel caps past 99k.
             let k = tps / 1000
@@ -466,7 +466,7 @@ final class TaskbarController: NSObject {
     }
 
     // Memory-pressure light (sits under the serve light): green = normal, yellow = warn, red =
-    // critical — macmon's pressure_level, the kernel notify state Activity Monitor shows. NOT
+    // critical -- macmon's pressure_level, the kernel notify state Activity Monitor shows. NOT
     // pressure_percent: that field is RAM USAGE percent and reads ~71% on a healthy machine
     // (owner caught this light yellow while both Activity Monitor and Vorssaint read normal).
     // Swap usage rides along as a coarse secondary signal; gray when there is no sample yet so
@@ -488,12 +488,19 @@ final class TaskbarController: NSObject {
     }
 
     private func statusLine() -> String {
+        // Prefer the configured served name (short, stable); fall back to what the engine
+        // reports, then the config's model ID.
+        let displayName: String
+        if !model.config.run.servedModelName.isEmpty {
+            displayName = model.config.run.servedModelName
+        } else {
+            displayName = model.effectiveModel ?? model.effectiveModelID
+        }
         switch model.phase {
         case .ready:
-            // The served address moved to the header line (owner) — here a long model name
+            // The served address moved to the header line (owner) -- here a long model name
             // pushes it off the menu's width.
-            let m = model.effectiveModel ?? model.effectiveModelID
-            return "Ready · \(m)"
+            return "Ready · \(displayName)"
         case .starting: return "Starting…"
         case .stopping: return "Stopping…"
         case .exited(let why): return "Exited: \(why)"
@@ -503,17 +510,16 @@ final class TaskbarController: NSObject {
         case .stopped:
             // Name the configured model so the user can eyeball "yes, that's the one I set up"
             // before hitting Start (owner).
-            let m = model.effectiveModel ?? model.effectiveModelID
             if let err = model.lastError {
-                return m.isEmpty ? "Stopped · \(err)" : "Stopped · \(m) · \(err)"
+                return displayName.isEmpty ? "Stopped · \(err)" : "Stopped · \(displayName) · \(err)"
             }
-            return m.isEmpty ? "Stopped" : "Stopped · \(m)"
+            return displayName.isEmpty ? "Stopped" : "Stopped · \(displayName)"
         }
     }
 
     // The readout grid's two columns (owner): engine-side stats left, hardware stats right
     // plus the config rows that fill the right column's empty slots. Every line is
-    // "Label — values"; missing data reads "–".
+    // "Label -- values"; missing data reads "–".
     private func readoutLeft() -> [String] {
         var lines: [String] = []
         if let ms = model.lastRequestTTFT {
@@ -546,7 +552,7 @@ final class TaskbarController: NSObject {
         return lines
     }
 
-    // "440 · 5m 460 · ses 512" — the current stage value (nil outside the stage), the rolling
+    // "440 · 5m 460 · ses 512" -- the current stage value (nil outside the stage), the rolling
     // 5-minute max, and the session max. Missing reads "_" (owner); values ≥1000 compact to "1.2k".
     private func tpsLine(current: Int?, peak5m: Double?, session: Double?) -> String {
         func fmt(_ v: Double?) -> String {
@@ -568,7 +574,7 @@ final class TaskbarController: NSObject {
             return ["Power · \(st)", "CPU · \(st)", "GPU · \(st)", "Temps · \(st)"] + configRows()
         }
         var lines: [String] = []
-        // ANE dropped (owner: never seen it report wattage) — CPU, GPU, and the SMC system total.
+        // ANE dropped (owner: never seen it report wattage) -- CPU, GPU, and the SMC system total.
         var power = "Power · CPU \(String(format: "%.1f", s.cpuPower)) · GPU \(String(format: "%.1f", s.gpuPower))"
         if let sys = s.sysPower { power += " · sys \(String(format: "%.1f", sys))" }
         lines.append(power + " W")
@@ -585,7 +591,7 @@ final class TaskbarController: NSObject {
     }
 
     // The right column's two empty slots (owner): the configured max context and the logging
-    // scope. AppModel state, not macmon — both read the same with hardware sampling off.
+    // scope. AppModel state, not macmon -- both read the same with hardware sampling off.
     private func configRows() -> [String] {
         let logging: String
         if !model.config.loggingEnabled {
@@ -596,7 +602,7 @@ final class TaskbarController: NSObject {
         return ["Max context · \(model.config.run.maxContext)", "Logging · \(logging)"]
     }
 
-    // Raw value for the menu-bar title — NO padding and NO unit suffix here: the controller lays
+    // Raw value for the menu-bar title -- NO padding and NO unit suffix here: the controller lays
     // each token out on the uniform grid (prefix, right-aligned numeric field, unit), so the
     // widths live in TaskbarStat.numericField/unit, not baked into the string. Idle / no-sample
     // reads as a bare digit; the full state text ("off", "unavailable") lives in the drop-down

@@ -47,7 +47,7 @@ final class SessionLog: @unchecked Sendable {
     let dir: URL
     private let queue = DispatchQueue(label: "splashgui.sessionlog")
     // Written on the caller thread (the proxy queue, for encode failures) and on
-    // `queue` (for disk failures), and read on main by the Logging tab — three
+    // `queue` (for disk failures), and read on main by the Logging tab -- three
     // threads touch one String?, so guard it the way SessionProxy guards policy.
     private let writeErrorLock = NSLock()
     private var _lastWriteError: String?
@@ -95,7 +95,7 @@ final class SessionLog: @unchecked Sendable {
     }
 
     // Purge day-files older than the cutoff. Files that don't parse as a date are left
-    // alone — never delete what we can't name.
+    // alone -- never delete what we can't name.
     @discardableResult
     static func purge(dir: URL, retentionDays: Int, now: Date = Date()) -> [String] {
         JSONLStore.purge(dir: dir, retentionDays: retentionDays, now: now)
@@ -112,7 +112,7 @@ final class SessionLog: @unchecked Sendable {
             url = dir.appendingPathComponent(last)
         }
         // Bounded read: the day file is full-fidelity (whole prompts) and can grow large,
-        // but the tab only ever shows the last `limit` records — read just the final
+        // but the tab only ever shows the last `limit` records -- read just the final
         // 2 MiB. If the window starts mid-line, the first fragment is a partial JSON
         // document; the JSONLStore contract is whole lines, so drop it.
         guard let fh = try? FileHandle(forReadingFrom: url) else { return [] }
@@ -126,7 +126,7 @@ final class SessionLog: @unchecked Sendable {
             var data = fh.readDataToEndOfFile()
             // Drop the leading partial line BY BYTES before decoding: the window can also
             // split a multi-byte UTF-8 sequence, and String(data:.utf8) fails on the WHOLE
-            // buffer for one bad head — decode only from the first complete line.
+            // buffer for one bad head -- decode only from the first complete line.
             if start > 0, let nl = data.firstIndex(of: 0x0A) {
                 data = data[data.index(after: nl)...]
             }
@@ -150,7 +150,7 @@ final class SessionLog: @unchecked Sendable {
         }
     }
 
-    // Records as JSONL — the same line shape the day files use.
+    // Records as JSONL -- the same line shape the day files use.
     static func jsonl(_ records: [SessionRecord]) -> String {
         records.compactMap { encodeLine($0) }.joined()
     }

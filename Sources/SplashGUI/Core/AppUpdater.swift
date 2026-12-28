@@ -1,7 +1,7 @@
 import Foundation
 
 // SplashGUI self-update: resolve the newest SplashGUI release from GitHub, download its DMG,
-// verify the sha256 (GitHub ships one as the asset's `digest` field — no sidecar file needed,
+// verify the sha256 (GitHub ships one as the asset's `digest` field -- no sidecar file needed,
 // unlike the engine releases), stage the .app out of the mounted volume, and swap the running
 // bundle in place. The restart prompt lives in the UI: swapping the bundle under a live process
 // is safe (the running image stays mapped) but only takes effect on relaunch.
@@ -39,7 +39,7 @@ final class AppUpdater: ObservableObject {
 
     // MARK: pure half (harness-driven)
 
-    // The release tag as an app version: "splashgui/v1.7.0" → "1.7.0". Anything else is nil —
+    // The release tag as an app version: "splashgui/v1.7.0" → "1.7.0". Anything else is nil --
     // a tag outside our own naming scheme must never resolve to an update.
     static func version(tagName: String) -> String? {
         guard tagName.hasPrefix(tagPrefix) else { return nil }
@@ -49,7 +49,7 @@ final class AppUpdater: ObservableObject {
 
     static func assetName(version: String) -> String { "SplashGUI-\(version).dmg" }
 
-    // A release's tag + assets become an AppUpdateInfo — or nil when the DMG or its digest is
+    // A release's tag + assets become an AppUpdateInfo -- or nil when the DMG or its digest is
     // missing/malformed. The digest comes from the API's per-asset `digest` field ("sha256:…").
     static func update(tagName: String, assets: [[String: Any]]) -> AppUpdateInfo? {
         guard let v = version(tagName: tagName) else { return nil }
@@ -76,7 +76,7 @@ final class AppUpdater: ObservableObject {
     }
 
     // Resolve and publish. silent (the launch-time check) returns to .idle on failure instead
-    // of surfacing .failed — an unreachable GitHub at startup must not look like an error.
+    // of surfacing .failed -- an unreachable GitHub at startup must not look like an error.
     func check(silent: Bool = false) async {
         await MainActor.run { self.step = .checking; self.progress = 0 }
         let info = await Self.latest()

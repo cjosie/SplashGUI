@@ -10,14 +10,14 @@ enum EngineMode: String, Codable, Equatable {
 
 // Resolves the newest Splash engine release from GitHub so "always latest" can install a
 // build this app never shipped with. The checksum comes from the release's own .sha256 asset
-// and is verified by EngineInstaller exactly like the compiled-in pin — HTTPS plus that
+// and is verified by EngineInstaller exactly like the compiled-in pin -- HTTPS plus that
 // digest is the same trust the published release gives the pin at review time. Every failure
 // returns nil and the caller falls back, so this can never block Start.
 struct EngineResolver {
     static let repo = "incoai/splash"
     static var latestAPI: String { "https://api.github.com/repos/\(repo)/releases/latest" }
 
-    // The release tag as an engine version (download paths use the tag, the payload names it) — a future "v" must not leak into either.
+    // The release tag as an engine version (download paths use the tag, the payload names it) -- a future "v" must not leak into either.
     static func version(tagName: String) -> String {
         tagName.hasPrefix("v") ? String(tagName.dropFirst()) : tagName
     }
@@ -26,7 +26,7 @@ struct EngineResolver {
         EngineInstaller.payloadBaseName(version: version) + ".tar.gz"
     }
 
-    // The pure half: a release's tag, asset names, and .sha256 text become an EnginePin — or
+    // The pure half: a release's tag, asset names, and .sha256 text become an EnginePin -- or
     // nil when the expected payload is not there. The URL is built exactly like EngineInstaller's
     // defaultPin so a latest equal to the compiled-in pin reuses its install directory.
     static func pin(tagName: String, assetNames: [String], sha256Text: String) -> EnginePin? {

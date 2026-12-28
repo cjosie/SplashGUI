@@ -3,15 +3,15 @@ import Foundation
 // macmon (https://github.com/vladkens/macmon, MIT) is the hardware-metrics helper this app
 // shells out to: `macmon pipe` streams one JSON sample per line (CPU/GPU/ANE watts, per-tier
 // frequencies, temps, fans, RAM) sudoless through private IOReport channels we would otherwise
-// have to reverse-engineer and re-reverse on every macOS release — macmon ships its own SMC
+// have to reverse-engineer and re-reverse on every macOS release -- macmon ships its own SMC
 // fallbacks and a firmware-discovery pipeline for exactly that. MIT lets us bundle; we just
-// don't bundle — same as the engine, we adopt a Homebrew copy when present and otherwise
+// don't bundle -- same as the engine, we adopt a Homebrew copy when present and otherwise
 // download the pinned release on demand.
 //
 // We consume its stdout only; never `macmon serve` (no listening port, and the child's
 // lifetime stays tied to ours). The license ships inside the payload we extract.
 //
-// OPTIONAL MODULE — HARD RULE: macmon is a third utility we did not ship, so nothing may
+// OPTIONAL MODULE -- HARD RULE: macmon is a third utility we did not ship, so nothing may
 // download or launch it without an explicit user action. The only entry points that install
 // are `HardwareSampler.installAndStart()` (bound to an Enable/Install control the user clicks)
 // and the `--macmon-probe` CLI flag a developer typed. `start()`, `--version` probes and app
@@ -77,7 +77,7 @@ enum Macmon {
               let out = try? runCapturing(path, ["--version"]) else { return nil }
         // Tolerate "0.12.1", "macmon 0.12.1", "macmon v0.12.1 (commit 0a1b2c)": accept the
         // first token with a dotted-numeric core (optional "v" prefix). A bare leading digit
-        // is not enough — the commit-hash token in that last example would yield "0".
+        // is not enough -- the commit-hash token in that last example would yield "0".
         for tok in out.split(separator: " ") {
             let core = tok.hasPrefix("v") ? tok.dropFirst() : tok
             let v = core.prefix { $0.isNumber || $0 == "." }
@@ -90,7 +90,7 @@ enum Macmon {
 
     // The one preference rule (sampler and status UI both use it): Homebrew at/above the pin,
     // else a managed copy of exactly the pin, else nil (caller offers the download).
-    // `SPLASHGUI_MACMON_FORCE_MANAGED=1` skips the Homebrew check — a test hook so the
+    // `SPLASHGUI_MACMON_FORCE_MANAGED=1` skips the Homebrew check -- a test hook so the
     // managed download path can be exercised on a Mac that has brew macmon installed.
     static func resolve(pin: MacmonPin = defaultPin) -> MacmonSource? {
         let forceManaged = ProcessInfo.processInfo.environment["SPLASHGUI_MACMON_FORCE_MANAGED"] == "1"
@@ -110,7 +110,7 @@ enum Macmon {
 
     // Ensure the pinned release is on disk and return its path. Downloads ~1 MB, verifies the
     // digest BEFORE extracting, then validates the binary actually runs at the pinned version
-    // before it is moved into place — a truncated or bogus payload never becomes resolvable.
+    // before it is moved into place -- a truncated or bogus payload never becomes resolvable.
     // Throws MacmonError with a user-readable message; safe to call repeatedly (no-op once
     // the managed binary is in place). Skips Homebrew entirely: this is the fallback path.
     static func ensureInstalled(pin: MacmonPin = defaultPin) async throws -> String {
@@ -173,7 +173,7 @@ enum Macmon {
 
     // Run an executable to completion capturing stdout (nil on non-zero exit). Short-lived
     // probes only (`--version`); long-running streams use HardwareSampler. A child that never
-    // exits is killed after `timeout` — a broken binary must not wedge the caller's thread.
+    // exits is killed after `timeout` -- a broken binary must not wedge the caller's thread.
     static func runCapturing(_ exe: String, _ args: [String], timeout: TimeInterval = 5) throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
@@ -183,7 +183,7 @@ enum Macmon {
         p.standardError = FileHandle.nullDevice
         try p.run()
         // Poll for exit before draining: probe output is a version string, far under the pipe
-        // buffer, so a child that never exits is a hang — not backpressure.
+        // buffer, so a child that never exits is a hang -- not backpressure.
         let deadline = Date().addingTimeInterval(timeout)
         while p.isRunning {
             if Date() >= deadline {

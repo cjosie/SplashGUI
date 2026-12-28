@@ -4,7 +4,7 @@ import AppKit
 // The ⌘, Settings scene (resurrected 2026-12-08, owner): settings that were cluttering the main
 // window's tabs. The Updates card pairs the app-update row with the engine source options;
 // Monitoring holds the macmon/taskbar toggles; then stock-Splash import. Everything binds
-// straight into model.config.* —
+// straight into model.config.* --
 // AppModel's config didSet owns the side effects (install/stop for macmon, show/hide for the
 // widget), so these toggles ride the same consent path the old cards used.
 struct AppSettingsView: View {
@@ -22,10 +22,10 @@ struct AppSettingsView: View {
         .frame(width: 560)
         .background(WindowLevelSetter())
         // The restart prompt lives in AppModel's global step watcher (session 20): it must fire
-        // even when this pane is closed — the menu-bar update path never opened it.
+        // even when this pane is closed -- the menu-bar update path never opened it.
     }
 
-    // MARK: Updates — app update row over the engine source (one card, owner)
+    // MARK: Updates -- app update row over the engine source (one card, owner)
 
     private var updatesSection: some View {
         SettingsSection("Updates") {
@@ -67,7 +67,7 @@ struct AppSettingsView: View {
             Text("Installing…").font(.caption).foregroundStyle(.secondary)
         // No inline text: a manual check pops its own result (presentUpdateCheckResult), and the
         // launch-time silent check's "nothing new" needs no persistent display. The states below
-        // stay — an update found silently surfaces ONLY here (the silent check never pops).
+        // stay -- an update found silently surfaces ONLY here (the silent check never pops).
         case .upToDate:
             EmptyView()
         case .updateAvailable(let info):
@@ -87,14 +87,14 @@ struct AppSettingsView: View {
             do { try await model.appUpdater.install(info) }
             catch {
                 // Canonical step, not the mirror: the watcher (AppModel.handleUpdateStep) runs
-                // off the publisher, and writing appUpdateStep directly bypasses it — the
+                // off the publisher, and writing appUpdateStep directly bypasses it -- the
                 // install-failure alert would never fire and the canonical step would stay stale.
                 model.appUpdater.step = .failed((error as? LocalizedError)?.errorDescription ?? "\(error)")
             }
         }
     }
 
-    // promptRestart()/restartApp() live in Core/UpdateFlow.swift — the global step watcher
+    // promptRestart()/restartApp() live in Core/UpdateFlow.swift -- the global step watcher
     // calls them from any entry point; the pane's "Restart now" button calls restartApp().
 
     @ViewBuilder
@@ -132,8 +132,8 @@ struct AppSettingsView: View {
                 // session 10: a releases-page link and the .dmg's sha were fed in). The URL
                 // hint mirrors the asset list so the right row gets right-clicked → Copy
                 // link address; the sha hint points at the .tar.gz sidecar, not the .dmg.
-                LabeledField("Engine version", $model.config.engineVersionOverride, width: 150, prompt: "e.g. 1.9.1")
-                // URL + SHA fill the row to the card's right edge (owner) — same padding as the
+                LabeledField("Engine version", $model.config.engineVersionOverride, width: 150, prompt: "e.g. 1.9.3")
+                // URL + SHA fill the row to the card's right edge (owner) -- same padding as the
                 // labels get on the left.
                 LabeledField("Engine URL", $model.config.engineURLOverride, prompt: "splash-…-arm64-macos26.tar.gz download link")
                 LabeledField("SHA-256", $model.config.engineSHA256Override, prompt: "from the .tar.gz asset's .sha256 file")
@@ -159,7 +159,7 @@ struct AppSettingsView: View {
         }
     }
 
-    // MARK: Stock Splash import (moved from the Model tab — a one-time thing, owner)
+    // MARK: Stock Splash import (moved from the Model tab -- a one-time thing, owner)
 
     private var importSection: some View {
         SettingsSection("Stock Splash import") {
@@ -207,7 +207,7 @@ struct AppSettingsView: View {
     }
 }
 
-// Manual-check feedback (owner, 2026-12-08): pop the result like other apps do — "Up to Date!"
+// Manual-check feedback (owner, 2026-12-08): pop the result like other apps do -- "Up to Date!"
 // with an OK, or "Update Available [version]" with Install / Skip. Takes the step VALUE, not the
 // model's mirror: appUpdateStep is a Combine copy delivered async, so reading it right after
 // check() returns still sees the old value (that silently ate the first version of this popup).
@@ -232,7 +232,7 @@ func presentUpdateCheckResult(_ step: AppUpdater.Step, model: AppModel) {
             Task {
                 do { try await model.appUpdater.install(info) }
                 catch {
-                    // Canonical step — see installUpdate's comment (the watcher runs off the publisher).
+                    // Canonical step -- see installUpdate's comment (the watcher runs off the publisher).
                     model.appUpdater.step = .failed((error as? LocalizedError)?.errorDescription ?? "\(error)")
                 }
             }

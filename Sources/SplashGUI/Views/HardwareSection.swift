@@ -1,8 +1,8 @@
 import SwiftUI
 
-// The Status tab's hardware readout — the macmon module's live surface.
+// The Status tab's hardware readout -- the macmon module's live surface.
 //
-// Opt-in rule (moved 2026-12-08, owner): enable/disable lives in the ⌘, Settings scene — that
+// Opt-in rule (moved 2026-12-08, owner): enable/disable lives in the ⌘, Settings scene -- that
 // flip is still the only consent action (AppModel's handler installs macmon when reached through
 // it). This view shows the readout while enabled and a slim pointer to Settings while off, so the
 // feature stays discoverable without costing the trimmed status page real vertical space.
@@ -67,7 +67,7 @@ struct HardwareSection: View {
         .cardFace()
     }
 
-    // MARK: live row — four cards, same grid rhythm as the latency rows
+    // MARK: live row -- four cards, same grid rhythm as the latency rows
 
     private func liveRow(_ s: MacmonSample) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -141,8 +141,8 @@ struct HardwareSection: View {
         String(format: "%.0f%%", v * 100)
     }
     // Power axis top: the learned machine peak (persisted all-time, or this session if that
-    // one runs higher) rounded UP to the next 10 W, floored at 10 W. Monotonic forever now —
-    // maxima never shrink and the record survives relaunches — so the idle baseline sinks
+    // one runs higher) rounded UP to the next 10 W, floored at 10 W. Monotonic forever now --
+    // maxima never shrink and the record survives relaunches -- so the idle baseline sinks
     // toward the floor across the first few heavy runs and stays put after that.
     private var powerAxis: Double {
         (max(10, sampler.axisPowerW) / 10).rounded(.up) * 10
@@ -193,7 +193,7 @@ struct HardwareSection: View {
     }
 
     // The faceless half of a Card, for the prompt/pending/failed states: the shared text
-    // stack (CardTexts), no face — the wrapper applies cardFace() (or nothing, for the
+    // stack (CardTexts), no face -- the wrapper applies cardFace() (or nothing, for the
     // pending state), and a trailing button bolts on under it without Card growing a button
     // parameter every other card would carry.
     private func chrome(title: String, value: String?, note: String, help: String) -> some View {

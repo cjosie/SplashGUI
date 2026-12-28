@@ -10,7 +10,7 @@ enum ProviderClient: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    // The client tabs/pickers list alphabetically by display name — one canonical order for
+    // The client tabs/pickers list alphabetically by display name -- one canonical order for
     // every consumer, not the declaration order.
     static var allCases: [ProviderClient] {
         [opencode, zed, pi].sorted { $0.rawValue < $1.rawValue }
@@ -113,7 +113,7 @@ enum ClientConfigs {
         return body
     }
 
-    // This snippet only adds the provider — deliberately no root `model`, `small_model` or `agents`
+    // This snippet only adds the provider -- deliberately no root `model`, `small_model` or `agents`
     // (the user's defaults; overriding them pointed every agent at Splash). Splash appears as one
     // more /models entry; its reasoning efforts as /variants.
     private static func opencode(_ ctx: ClientConfigContext) -> String {
@@ -204,7 +204,7 @@ enum ClientConfigs {
         ]
         // Zed carries temperature per model (agent.model_parameters); the provider is omitted so the
         // entry matches Zed's provider key regardless of its exact spelling. Keys stay out of
-        // settings.json — Zed wants SPLASH_API_KEY in the environment (generated from the provider name).
+        // settings.json -- Zed wants SPLASH_API_KEY in the environment (generated from the provider name).
         if ctx.sampling.temperature > 0 {
             root["agent"] = ["model_parameters": [["model": ctx.modelID,
                                                    "temperature": ctx.sampling.temperature]]]
@@ -219,17 +219,29 @@ enum ClientConfigs {
     // models.json in its agent directory; the block merges beside the user's other providers.
     private static func pi(_ ctx: ClientConfigContext) -> String {
         let provider = ctx.port == RunConfig.defaultPort ? "splash" : "splash-\(ctx.port)"
+        let supportsOff = ctx.efforts.contains("none")
         var model: [String: Any] = [
             "id": ctx.modelID,
             "reasoning": true,
-            // Pi sends no effort when thinking is off (leaving the template's default); "none" turns it off.
-            "thinkingLevelMap": ["off": "none"],
             // Pi accepts only text and image; any other entry invalidates the whole file.
             "input": ctx.inputModalities.contains("image") ? ["text", "image"] : ["text"],
             "contextWindow": ctx.contextTokens,
             // Pi lowers this per request to what its context leaves; the engine writes the same 32,768 allowance.
             "maxTokens": 32_768,
         ]
+        var thinkingLevelMap: [String: Any] = [:]
+        for effort in ctx.efforts {
+            thinkingLevelMap[effort] = effort
+        }
+        if supportsOff {
+            // Pi sends no effort when thinking is off (leaving the template's default); "none" turns it off.
+            thinkingLevelMap["off"] = "none"
+        }
+        // Pi treats omitted levels as provider defaults; explicit nulls keep unsupported levels out.
+        for level in ["off", "low", "medium", "high", "xhigh", "max"] where thinkingLevelMap[level] == nil {
+            thinkingLevelMap[level] = NSNull()
+        }
+        model["thinkingLevelMap"] = thinkingLevelMap
         if ctx.laterSystem {
             // Pi otherwise folds the system messages it adds as a session goes on into the first one,
             // changing the prompt from its start so the server re-reads it all.
@@ -238,7 +250,7 @@ enum ClientConfigs {
         // Pi's free-form sampling defaults, merged into every request. The card's thinking-off set rides
         // beside them so no-think turns can use different values (Pi's level key is "off"; Splash's is "none").
         model["samplingParams"] = samplingBody(ctx.sampling)
-        if let off = ctx.offSampling {
+        if supportsOff, let off = ctx.offSampling {
             model["samplingParamsByThinkingLevel"] = ["off": samplingBody(off)]
         }
         let root: [String: Any] = [

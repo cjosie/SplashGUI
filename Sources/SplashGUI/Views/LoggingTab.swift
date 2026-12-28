@@ -21,7 +21,7 @@ struct LoggingTab: View {
 
     var body: some View {
         SettingsPage {
-            // One box (owner, session 13): the four logging cards merge into "Logging" —
+            // One box (owner, session 13): the four logging cards merge into "Logging" --
             // session logging + performance left, storage + export right. Recent sessions
             // keeps its own box below: that list grows without bound and shouldn't be
             // cramped inside the settings box.
@@ -120,7 +120,7 @@ struct LoggingTab: View {
                         }
                         .font(.callout)
                         // Two fixed rows (owner, session 13): JSON together, Markdown/CSV
-                        // together — four buttons on one line wrapped mid-label. The export
+                        // together -- four buttons on one line wrapped mid-label. The export
                         // note moved into this block's tooltip.
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 12) {
@@ -151,7 +151,7 @@ struct LoggingTab: View {
                         .foregroundStyle(.secondary)
                 }
                 // Keyed by a per-record identity built in load() (timestamp + path, plus an
-                // occurrence index when two records share it — a retried request in the same
+                // occurrence index when two records share it -- a retried request in the same
                 // second): offset keys re-bound a row's @State (the expanded flag) to the
                 // wrong record when the tail reloaded.
                 ForEach(tail) { entry in
@@ -191,7 +191,7 @@ struct LoggingTab: View {
 
     // Unique row identity for the tail list: the base key (arrival time + request path) plus
     // an occurrence index when two records share it (a retried request in the same second).
-    // Deliberately NOT offset keys — those re-bound a row's @State to the wrong record when
+    // Deliberately NOT offset keys -- those re-bound a row's @State to the wrong record when
     // the tail reloaded.
     nonisolated fileprivate static func keyedTail(_ records: [SessionRecord]) -> [TailEntry] {
         var seen: [String: Int] = [:]

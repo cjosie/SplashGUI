@@ -43,7 +43,7 @@ final class PerformanceLog: @unchecked Sendable {
     let dir: URL
     private let queue = DispatchQueue(label: "splashgui.performancelog")
     // Written on the caller thread (the main-actor poll, for encode failures) and on
-    // `queue` (for disk failures), and read on main by the Logging tab — two threads
+    // `queue` (for disk failures), and read on main by the Logging tab -- two threads
     // touch one String?, so guard it the way SessionProxy guards policy.
     private let writeErrorLock = NSLock()
     private var _lastWriteError: String?
@@ -105,7 +105,7 @@ final class PerformanceLog: @unchecked Sendable {
         }
     }
 
-    // Samples as JSONL — the same line shape the day files use, so jq/python read an export
+    // Samples as JSONL -- the same line shape the day files use, so jq/python read an export
     // exactly like the log itself.
     static func jsonl(_ samples: [PerformanceSample]) -> String {
         samples.compactMap { encodeLine($0) }.joined()

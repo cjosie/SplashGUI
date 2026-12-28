@@ -70,7 +70,7 @@ struct SplashGUIApp: App {
 
 struct RootView: View {
     // The setup flow reads top-down: choose and update the engine, pick and tune the model,
-    // shape how it serves — then Start, which is always in the title bar.
+    // shape how it serves -- then Start, which is always in the title bar.
     enum Section: String, CaseIterable, Identifiable {
         case engine = "Engine"
         case model = "Model"
@@ -94,14 +94,14 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
     @State private var section: Section = .model
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    // Full-screen misbehaves with the top safe area ignored (the title-bar strip vanishes —
+    // Full-screen misbehaves with the top safe area ignored (the title-bar strip vanishes --
     // owner's long-standing bug): respect the inset there, ignore it in windowed mode where
     // the strip sits flush under the traffic lights.
     @State private var isFullScreen = false
 
     var body: some View {
         // The full-screen top band (a slim system toolbar row above the strip) is macOS
-        // reserving toolbar space that hiddenTitleBar doesn't suppress there — removing the
+        // reserving toolbar space that hiddenTitleBar doesn't suppress there -- removing the
         // sidebar toggle didn't collapse it; owner accepted the quirk (known-issues.md).
         rootStack
             .ignoresSafeArea(.container, edges: isFullScreen ? [] : [.top])
@@ -159,7 +159,7 @@ struct RootView: View {
         .frame(height: 54)
         .background(.bar)
         // The one-pixel seam between the title-bar strip and the page (owner: match the look),
-        // starting at the sidebar's edge — it frames the main window, not the sidebar column.
+        // starting at the sidebar's edge -- it frames the main window, not the sidebar column.
         // A fixed-height rectangle with leading padding: an HStack wrapper would take the
         // strip's full height and center the line INTO the controls (owner caught it crossing
         // the context bar).
@@ -193,8 +193,8 @@ struct RootView: View {
     }
 
     // A corrupt config (quarantined at load) or a save that keeps failing is surfaced here:
-    // both are published on AppModel but nothing read them, so the quarantine message — and
-    // any save failure — was invisible. The load error wins when both are set: a hand-edit
+    // both are published on AppModel but nothing read them, so the quarantine message -- and
+    // any save failure -- was invisible. The load error wins when both are set: a hand-edit
     // just moved aside is the session's most important config news.
     @ViewBuilder
     private var configErrorBanner: some View {
@@ -233,7 +233,11 @@ struct RootView: View {
             return "Stopped"
         case .starting: return "Starting…"
         case .ready:
-            let m = model.effectiveModel ?? model.effectiveModelID
+            // Prefer the configured served name (short, stable); fall back to what the engine
+            // reports, then the config's model ID.
+            let m = model.config.run.servedModelName.isEmpty
+                ? (model.effectiveModel ?? model.effectiveModelID)
+                : model.config.run.servedModelName
             // The port the server is actually on, not the (possibly edited) toolbar field.
             if let launched = model.launchedRunConfig {
                 // A LAN bind still answers loopback; show the LAN address because that's the
@@ -246,7 +250,7 @@ struct RootView: View {
         case .stopping: return "Stopping…"
         case .exited(let why): return "Exited: \(why)"
         // A failed start stays on the footer until the next Start (owner, session 9):
-        // "Failed" + the reason, in red — not the plain "Stopped" a user stop reads as.
+        // "Failed" + the reason, in red -- not the plain "Stopped" a user stop reads as.
         case .failed(let why): return "Failed: \(why)"
         }
     }
@@ -267,7 +271,7 @@ private struct FullScreenTracker: NSViewRepresentable {
     private final class TrackingView: NSView {
         var onFullScreenChange: ((Bool) -> Void)?
         // Observer tokens for the current window: removed whenever the view leaves its
-        // window (or moves to a new one), so repeated window churn doesn't leak blocks —
+        // window (or moves to a new one), so repeated window churn doesn't leak blocks --
         // each viewDidMoveToWindow used to add two more observers that were never removed.
         private var tokens: [NSObjectProtocol] = []
         override func viewDidMoveToWindow() {

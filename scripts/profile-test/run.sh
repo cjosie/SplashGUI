@@ -9,7 +9,7 @@ CFG="$HOME/Library/Application Support/SplashGUI/config.json"
 export SPLASHGUI_TEST=1
 
 if pgrep -f "SplashGUI.app/Contents/MacOS/SplashGUI" >/dev/null; then
-  print "SplashGUI is running — quit it first (it saves config.json on change and at exit)." && exit 2
+  print "SplashGUI is running -- quit it first (it saves config.json on change and at exit)." && exit 2
 fi
 [[ -f "$CFG" ]] || { print "no config.json at $CFG"; exit 2; }
 

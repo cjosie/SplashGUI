@@ -16,7 +16,7 @@ struct MacmonSample: Decodable, Equatable {
         let activeRatio: Double
     }
     struct Tier: Decodable, Equatable {
-        let label: String        // "P"/"S" (or "E"…) — lowest to highest tier order
+        let label: String        // "P"/"S" (or "E"…) -- lowest to highest tier order
         let freqMhz: Int
         let scaledRatio: Double  // frequency-weighted busy fraction of the tier
         let activeRatio: Double  // plain busy fraction of the tier
@@ -32,7 +32,7 @@ struct MacmonSample: Decodable, Equatable {
         let swapTotal: Int64
         let swapUsage: Int64
         // macmon's "pressure_percent" is RAM USAGE percent, NOT the kernel memory-pressure
-        // state — it reads ~71% on a perfectly healthy machine (owner caught the taskbar light
+        // state -- it reads ~71% on a perfectly healthy machine (owner caught the taskbar light
         // yellow while Activity Monitor read normal). pressure_level is the real signal:
         // 0 normal / 1 warn / 2 critical, the same notify levels Activity Monitor shows.
         let pressureLevel: Int?
@@ -80,7 +80,7 @@ struct MacmonSample: Decodable, Equatable {
 // Unexpected exits (macmon crashing on a macOS change, a user killing it) retry with
 // backoff up to `maxRetries`, then surface `.failed` so the UI can offer a fix instead of
 // spinning. All public surface is main-actor; the read loop lives in a background Task.
-// Session peaks, computed here from the stream (macmon's JSON is per-sample only — its TUI
+// Session peaks, computed here from the stream (macmon's JSON is per-sample only -- its TUI
 // derives its own averages/maxima the same way). Reset whenever sampling (re)starts, so they
 // mean "since you enabled this", and the chart legends can print them beside the live value.
 struct MacmonMaxima: Equatable {
@@ -117,9 +117,9 @@ struct MacmonMaxima: Equatable {
 final class HardwareSampler: ObservableObject {
     // All-time high-water marks, persisted across app launches (power AND hottest sensor). Hard
     // per-chip tables are useless (the same SoC draws wildly different boost power in a 14" laptop vs
-    // a 16" vs a small desktop — different thermal headroom), so the chart axes are LEARNED:
+    // a 16" vs a small desktop -- different thermal headroom), so the chart axes are LEARNED:
     // they start at the session floor and converge to this machine's real ceiling as the
-    // user actually runs work. Stored outside config.json — it is machine telemetry, not a
+    // user actually runs work. Stored outside config.json -- it is machine telemetry, not a
     // user setting, and it must not ride along when someone copies their config to another Mac.
     // peakTempC is optional: records written before it existed decode without the key.
     struct PeakRecord: Codable { var peakPowerW: Double; var peakTempC: Double?; var updated: Date }
@@ -136,7 +136,7 @@ final class HardwareSampler: ObservableObject {
 
     @Published private(set) var state: State = .stopped
     @Published private(set) var latest: MacmonSample?
-    // Rolling chart window, newest last. 480 samples = 8 min at the default 1 s cadence —
+    // Rolling chart window, newest last. 480 samples = 8 min at the default 1 s cadence --
     // the same horizon as the /status chart above it, so the two line up when comparing
     // a tok/s dip against a power spike.
     @Published private(set) var history: [MacmonSample] = []
@@ -149,7 +149,7 @@ final class HardwareSampler: ObservableObject {
     // Clock discipline for the two stacked Status charts: while the /status poll runs, the
     // hardware HISTORY appends on that same tick (AppModel calls recordPollTick()), so both
     // charts' right edges advance together instead of alternating on two independent 1 Hz
-    // clocks. The macmon stream keeps feeding `latest`/maxima live either way — a history
+    // clocks. The macmon stream keeps feeding `latest`/maxima live either way -- a history
     // point is at most one second stale. With no server (no poll), the stream self-drives.
     var pollDriven = false
     private var lastAppendedStamp: String?
@@ -177,7 +177,7 @@ final class HardwareSampler: ObservableObject {
     private var source: MacmonSource?
 
     // Start streaming from an already-resolved macmon (Homebrew or managed). NEVER installs
-    // or downloads — when none is present it reports through the return value and `.failed`,
+    // or downloads -- when none is present it reports through the return value and `.failed`,
     // and the UI offers the install as its own explicit step (see Macmon's OPTIONAL MODULE
     // rule). Safe to call from window/appearance logic; it cannot touch the network.
     @discardableResult
@@ -187,7 +187,7 @@ final class HardwareSampler: ObservableObject {
             state = .failed("macmon is not installed. Install it with `brew install macmon`, or let the app download the pinned copy.")
             return false
         }
-        // The retry budget refills only on a fresh (user-visible) start — launch() must not
+        // The retry budget refills only on a fresh (user-visible) start -- launch() must not
         // reset it, or a child that dies on launch respawns forever.
         retriesLeft = maxRetries
         launch(src)
@@ -201,7 +201,7 @@ final class HardwareSampler: ObservableObject {
     // A toggle-ON that arrived while a pass was still downloading (the `installing`
     // guard swallowed it). Stores the stopCount AT that moment so the busy pass can
     // re-check intent when it finishes: one more pass runs only if stopCount has NOT
-    // moved since — a later OFF bumps it and voids the pending start, keeping the
+    // moved since -- a later OFF bumps it and voids the pending start, keeping the
     // consent rule (a toggle-off during the download must never launch a child).
     private var pendingStartStopCount: Int?
 
@@ -219,7 +219,7 @@ final class HardwareSampler: ObservableObject {
         installing = true
         defer {
             installing = false
-            // A start was requested while we were busy: run one more pass — but only if
+            // A start was requested while we were busy: run one more pass -- but only if
             // no stop has happened since that request (a later OFF voids it).
             if let pending = pendingStartStopCount, stopCount == pending {
                 pendingStartStopCount = nil
@@ -238,7 +238,7 @@ final class HardwareSampler: ObservableObject {
             }
         }
         // The toggle can be flipped off while the download is in flight (stop() ran, and it
-        // bumped stopCount) — launching then would spawn a child the user just declined.
+        // bumped stopCount) -- launching then would spawn a child the user just declined.
         // But a newer toggle-on may already be running: only touch state if nothing did.
         guard stopCount == epoch else {
             if process == nil { state = .stopped }
@@ -263,7 +263,7 @@ final class HardwareSampler: ObservableObject {
         p.terminate()
     }
 
-    // One history point per /status poll tick while pollDriven — called by AppModel right
+    // One history point per /status poll tick while pollDriven -- called by AppModel right
     // after it appends its own StatusSample, so the two charts tick in lockstep. Repeats the
     // newest macmon sample when the two clocks slip (same timestamp never appended twice).
     func recordPollTick() {
@@ -283,7 +283,7 @@ final class HardwareSampler: ObservableObject {
     // MARK: plumbing
 
     // Persist a new all-time high. The +0.5 W threshold is deliberate: a ramp can set a new
-    // high every second, and the axis quantizes to 10 W anyway — sub-half-watt moves are not
+    // high every second, and the axis quantizes to 10 W anyway -- sub-half-watt moves are not
     // worth a disk write. Atomic replace, best-effort: losing a write just relearns the peak.
     private func notePowerPeak(_ w: Double) {
         guard w > (persistedPeakW ?? 0) + 0.5 else { return }
@@ -353,7 +353,7 @@ final class HardwareSampler: ObservableObject {
                           let sample = try? MacmonSample.decoder.decode(MacmonSample.self, from: data)
                     else {
                         // A stray non-JSON line is tolerated; ~30 in a row means the schema
-                        // moved under us (a brew-upgraded macmon with renamed fields) — every
+                        // moved under us (a brew-upgraded macmon with renamed fields) -- every
                         // sample would vanish silently, so stop and say so.
                         decodeFails += 1
                         if decodeFails >= 30 {
@@ -375,7 +375,7 @@ final class HardwareSampler: ObservableObject {
                     }
                     if !ok { break }
                 }
-            } catch { /* EOF or cancel — the termination handler decides */ }
+            } catch { /* EOF or cancel -- the termination handler decides */ }
             handle.terminateReading()
         }
 
@@ -402,7 +402,7 @@ final class HardwareSampler: ObservableObject {
 }
 
 extension HardwareSampler {
-    // Schema drift (see the read loop): stop the child, do NOT retry — a relaunch of the
+    // Schema drift (see the read loop): stop the child, do NOT retry -- a relaunch of the
     // same macmon would drift the same way. stoppingByIntent keeps the termination handler
     // from treating this as a crash.
     fileprivate func noteDecodeDrift(_ p: Process) {
@@ -420,7 +420,7 @@ private extension FileHandle {
     func terminateReading() { try? close() }
 }
 
-// MARK: - `SplashGUI --macmon-probe` — headless smoke test of the whole chain
+// MARK: - `SplashGUI --macmon-probe` -- headless smoke test of the whole chain
 // (resolve → download-if-missing → pipe → decode). Prints one summary line per sample.
 // The download here is consented: a developer typed the flag; it is not a code path the app
 // itself can reach.
@@ -433,7 +433,7 @@ func runMacmonProbe(samples: Int) -> Int32 {
             path = src.path
             print("macmon via \(src.label) at \(path)")
         } else {
-            print("no macmon found — downloading pinned \(Macmon.defaultPin.version)…")
+            print("no macmon found - downloading pinned \(Macmon.defaultPin.version)…")
             path = try SemaphoreBox.run { box in
                 Task {
                     do { box.complete(result: .success(try await Macmon.ensureInstalled())) }
@@ -448,7 +448,7 @@ func runMacmonProbe(samples: Int) -> Int32 {
         p.standardOutput = out
         try p.run()
         // Blocking reads (this runs before the SwiftUI runloop exists): accumulate and
-        // split on newlines — `macmon pipe` writes exactly one JSON document per line.
+        // split on newlines -- `macmon pipe` writes exactly one JSON document per line.
         let fh = out.fileHandleForReading
         var buf = Data()
         var count = 0

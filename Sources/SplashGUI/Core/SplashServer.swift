@@ -21,7 +21,7 @@ final class LogRing {
     // Drop every line from a prior run. The ring outlives stop()/start() (the SplashServer
     // instance and its LogRing are kept alive by AppModel), so without this a previous run's
     // last "Downloading …(100%)" / "layer-66" line is still the newest match when a new run
-    // begins — every log parser reads stale progress for the first few hundred ms. Called from
+    // begins -- every log parser reads stale progress for the first few hundred ms. Called from
     // launch() so each run starts with an empty ring.
     func reset() {
         lock.lock()
@@ -39,7 +39,7 @@ final class SplashServer {
     // ingestCarryCap). SplashServer opens/closes it on main; emit() writes from the pipe queues.
     var logFile: FileHandle?
     // Serializes every logFile write: note() lands on main (and on ingest's drop path, which
-    // runs on a pipe queue) while emit() writes from two separate readability queues — three
+    // runs on a pipe queue) while emit() writes from two separate readability queues -- three
     // unlocked writers to one FileHandle interleave lines under load. The in-memory ring has its
     // own lock (LogRing), so only the FileHandle needs this one.
     private let logWriteLock = NSLock()
@@ -131,7 +131,7 @@ final class SplashServer {
 
     // App-side notes land in the ring AND server.log while a run has the file open (nil
     // otherwise): proxy lifecycle and launch/exit markers are only diagnosable after the
-    // fact — sleep/wake rebuild notes especially — if they survive on disk next to the
+    // fact -- sleep/wake rebuild notes especially -- if they survive on disk next to the
     // engine's own output.
     func note(_ line: String) {
         log.append(line)
@@ -251,8 +251,8 @@ final class SplashServer {
 
         p.terminationHandler = { [weak self] proc in
             // Process.terminationHandler fires on an arbitrary dispatch queue; hop the body
-            // to the main queue — the only queue this class's state is touched on (timers on
-            // RunLoop.main, AppModel callers are @MainActor) — so `process`, `killTimer` and
+            // to the main queue -- the only queue this class's state is touched on (timers on
+            // RunLoop.main, AppModel callers are @MainActor) -- so `process`, `killTimer` and
             // `logFile` never mutate off-main.
             DispatchQueue.main.async {
                 // Emit any carried tail first: a final line the engine did not
@@ -280,7 +280,7 @@ final class SplashServer {
         kill(pid, SIGTERM)
         note("- SIGTERM sent (pid \(pid))")
         // The engine drains in-flight requests for its --shutdown-timeout (up to 15 s,
-        // serve_options.py MAX_SHUTDOWN_TIMEOUT) before it exits on SIGTERM — the watchdog
+        // serve_options.py MAX_SHUTDOWN_TIMEOUT) before it exits on SIGTERM -- the watchdog
         // must land after that drain or the app's own timer truncates it. Derived from the
         // launched config; floored at the old fixed 8 s inside killTimerInterval.
         let t = Timer(timeInterval: Self.killTimerInterval(shutdownTimeout: launchShutdownTimeout),
@@ -304,7 +304,7 @@ final class SplashServer {
     // Per-stream carry for a multi-byte UTF-8 sequence straddling a read boundary: the old
     // String(data:, encoding: .utf8) returned nil for the whole chunk, dropping complete lines
     // along with the partial tail. Each pipe's handler runs on its own queue, so the carries
-    // are lock-guarded (the two streams never share a carry — cross-stream order is
+    // are lock-guarded (the two streams never share a carry -- cross-stream order is
     // non-deterministic by design, see L7).
     private let ingestLock = NSLock()
     private var ingests: [Data] = [Data(), Data()]
@@ -372,7 +372,7 @@ final class SplashServer {
             if !local.mmproj.isEmpty && !config.languageOnly { args += ["--mmproj", local.mmproj] }
         }
         // LAN serving: bind every IPv4 interface. The engine's Host allow-list is the bind
-        // address plus loopback, and 0.0.0.0 is excluded — so a client reaching this Mac by
+        // address plus loopback, and 0.0.0.0 is excluded -- so a client reaching this Mac by
         // its LAN address needs that address named with --allowed-host (1.6.x refuses it
         // otherwise). Behind the logging proxy the engine binds loopback and the proxy is the
         // only LAN-facing listener; the allowed host still has to be passed through.
@@ -391,7 +391,7 @@ final class SplashServer {
         // int8 is the engine's default (serve_options.py), so the flag rides only on a resolved
         // non-default value. A launch copy can still carry "auto" after effective(): the fact
         // clearing resets a stale nvfp4/q4 kv-format to it, and the engine refuses "auto"
-        // (choices int8/bf16/nvfp4/q4_gs32_zpf16) — auto/empty drops the flag to the default.
+        // (choices int8/bf16/nvfp4/q4_gs32_zpf16) -- auto/empty drops the flag to the default.
         if config.kvFormat != "int8", !RunConfig.isAuto(config.kvFormat) {
             args += ["--kv-format", config.kvFormat]
         }
@@ -404,7 +404,7 @@ final class SplashServer {
         // The tier's files only outlive the process with this. The engine refuses the flag
         // ONLY when the quota is explicitly 0 (serve_options.py:1041, check_serve_arguments:
         // `if args.persistent_cache and args.max_cache_disk == 0`); a blank quota means
-        // "auto" — a valid quota — so the toggle alone decides, minus the explicit off.
+        // "auto" -- a valid quota -- so the toggle alone decides, minus the explicit off.
         // --cache-dir follows this same effective state (see below).
         let cachePersistence = config.persistentCache && config.maxCacheDisk.lowercased() != "0"
         if cachePersistence { args += ["--persistent-cache"] }
@@ -432,7 +432,7 @@ final class SplashServer {
         if !config.servedModelName.isEmpty {
             args += ["--served-model-name", config.servedModelName]
             // A served name IS the name to serve under (owner, session 12): responses report it
-            // and /v1/models lists it first — no separate toggle.
+            // and /v1/models lists it first -- no separate toggle.
             args += ["--announce-served-name"]
         }
         if !config.pleMemory.isEmpty { args += ["--ple-memory", config.pleMemory] }
@@ -443,7 +443,7 @@ final class SplashServer {
         if config.expertFileCache == "on" { args += ["--expert-file-cache", config.expertFileCache] }
         if !config.sparseKvMemory.isEmpty { args += ["--sparse-kv-memory", config.sparseKvMemory] }
         // Engine-wide network/cache flags surfaced by the Serve and Engine tabs. apiKey is deliberately
-        // absent here — it goes to the child environment in launch(), never on argv.
+        // absent here -- it goes to the child environment in launch(), never on argv.
         // --allowed-origin is repeatable, like --allowed-host; empty entries are dropped.
         for origin in config.allowedOrigins where !origin.isEmpty {
             args += ["--allowed-origin", origin]
@@ -454,7 +454,7 @@ final class SplashServer {
             args += ["--max-cache-disk-writes", config.maxCacheDiskWrites]
         }
         // The engine refuses a custom cache dir without --persistent-cache
-        // (serve_options.py:1049), so it follows the effective persistence state above —
+        // (serve_options.py:1049), so it follows the effective persistence state above --
         // it must never ride when the tier is off.
         if !config.cacheDir.isEmpty, cachePersistence {
             args += ["--cache-dir", config.cacheDir]
@@ -524,14 +524,14 @@ final class SplashServer {
     // (OWNER/REPO[:FOLDER]) is fetched into the engine's Hub cache before launch and
     // serve gets the resolved path. Detection mirrors the engine's own rules (the repo
     // shape of serve_options.check_repo_id via models.py validate_repo_id, the folder
-    // safety of components.fetch); anything else — an existing path, a stray spelling —
+    // safety of components.fetch); anything else -- an existing path, a stray spelling --
     // passes through untouched and the engine words any refusal at serve time.
     static func loraIsHubRepo(_ value: String) -> Bool {
         let t = value.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty, !FileManager.default.fileExists(atPath: t) else { return false }
         let parts = t.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        // The repo shape is the engine's own: serve_options.check_repo_id's REPO_ID — first and
-        // last character alnum-or-underscore, middle A-Za-z0-9._-, repo name at most 96 — reached
+        // The repo shape is the engine's own: serve_options.check_repo_id's REPO_ID -- first and
+        // last character alnum-or-underscore, middle A-Za-z0-9._-, repo name at most 96 -- reached
         // through models.py validate_repo_id. Its extra whole-value guards (no "--", no "..", no
         // ".git" suffix) are deliberately NOT mirrored: a spelling that trips them is still
         // Hub-shaped, and letting the fetch run surfaces the engine's precise refusal instead of
@@ -541,7 +541,7 @@ final class SplashServer {
         guard parts.count == 2 else { return true }
         let folder = parts[1]
         // Stricter than the engine's is_safe_path (part-level ".."): a substring check also
-        // rejects folders like "a..b" — the strict side is traversal-safe, and an HF folder
+        // rejects folders like "a..b" -- the strict side is traversal-safe, and an HF folder
         // named that is vanishingly rare.
         return !folder.isEmpty && !folder.contains("..")
             && folder.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty }
@@ -562,7 +562,7 @@ final class SplashServer {
 
     // Fetch a Hub-spelling adapter into the engine's Hub cache and return its resolved
     // local folder. Runs on the start task before launch; no timeout or cancellation of
-    // its own — the engine's HTTP layer bounds the download, and a cancelled start simply
+    // its own -- the engine's HTTP layer bounds the download, and a cancelled start simply
     // abandons the warmed cache. Offline mirrors serve's --offline: cache-only.
     static func fetchLoraComponent(_ source: String, offline: Bool) throws -> String {
         let modelsPy = EngineInstaller.currentLink.appendingPathComponent("install/models.py")

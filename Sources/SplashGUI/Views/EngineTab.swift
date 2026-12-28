@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 // The Engine tab: the engine binary, the SSD cache, the Neural Engine, request timing and the
-// engine's own log — everything about the installed engine and this Mac, nothing about the
+// engine's own log -- everything about the installed engine and this Mac, nothing about the
 // model. Timing moved here from Serve (owner, session 10): serve-start lifecycle flags.
 // Tab flow: Engine → Model → Serve → (Start in the toolbar, always there).
 struct EngineTab: View {
@@ -11,7 +11,7 @@ struct EngineTab: View {
 
     var body: some View {
         SettingsPage {
-            // One block, no card chrome (owner, session 10 — same treatment as the Model tab):
+            // One block, no card chrome (owner, session 10 -- same treatment as the Model tab):
             // left = engine launch + Neural Engine + request timing; right = the SSD cache.
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -24,7 +24,7 @@ struct EngineTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        // The engine's output rides this tab (owner, session 9) — moved off the Model tab,
+        // The engine's output rides this tab (owner, session 9) -- moved off the Model tab,
         // where it sat under model fields it had nothing to do with.
         .safeAreaInset(edge: .bottom) {
             logPane
@@ -33,14 +33,14 @@ struct EngineTab: View {
 
     // MARK: Engine
 
-    // The engine source options live in the ⌘, Settings scene (owner, 2026-12-08) — this tab
+    // The engine source options live in the ⌘, Settings scene (owner, 2026-12-08) -- this tab
     // keeps the launch behavior and the installed-engine readout.
     private var engineGroup: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text("Installed engine")
                     .fixedSize(horizontal: true, vertical: false)
-                // Chip-style box for a read-only value (owner, session 10 — design.md Surfaces):
+                // Chip-style box for a read-only value (owner, session 10 -- design.md Surfaces):
                 // "a variable, not an input"; no dot, no tint, just the house fill + stroke.
                 Text(installedEngineText)
                     .font(.system(.body, design: .monospaced))
@@ -112,7 +112,7 @@ struct EngineTab: View {
         }
     }
 
-    // Request-lifecycle timing (moved from Serve's "Timing" card, owner session 10) — all three
+    // Request-lifecycle timing (moved from Serve's "Timing" card, owner session 10) -- all three
     // are serve-start flags.
     private var timingGroup: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -129,7 +129,7 @@ struct EngineTab: View {
 
     // Type before the version, named as the ⌘, Settings source picker does (owner, session 10).
     // currentIsExternal is the ground truth for Homebrew; for a managed install the selected mode
-    // is the best signal — after a mode switch without restart it labels the intent beside the
+    // is the best signal -- after a mode switch without restart it labels the intent beside the
     // still-installed version. Homebrew mode with no payload falls back to the pinned engine.
     private var installedEngineText: String {
         guard let version = model.engineVersion else { return "not installed" }
@@ -179,8 +179,8 @@ struct EngineTab: View {
 
     // MARK: Log
 
-    // The engine's own output — launch notes, download/load progress, errors, the "- exited"
-    // marker — with auto-scroll to the tail and a copy button. It lives here rather than on
+    // The engine's own output -- launch notes, download/load progress, errors, the "- exited"
+    // marker -- with auto-scroll to the tail and a copy button. It lives here rather than on
     // the Model tab because it is the ENGINE talking, and the footer's failure reason points
     // here ("see the log on the Engine tab"). Moved 2026-12-11 (session 9, owner): the tab
     // was reading empty while this pane sat on the model fields.

@@ -3,7 +3,7 @@ import Foundation
 // The persistent SSD tier: the engine writes its KV pages and GDN states here when
 // --persistent-cache is on (~/Library/Caches/Splash/prefix-cache/<namespace>/). The app has
 // no flag to clear it, so a manual clear deletes the contents. Safe only while the server
-// is stopped — the engine holds the files open.
+// is stopped -- the engine holds the files open.
 enum SSDCache {
     static var directory: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -11,7 +11,7 @@ enum SSDCache {
     }
 
     // Allocated bytes of the persistent cache, split by what the engine writes: KV pages (kv.*)
-    // and GDN states (state.*). Allocated, never logical — the slot files are sparse, so a 29 GB
+    // and GDN states (state.*). Allocated, never logical -- the slot files are sparse, so a 29 GB
     // KV arena can occupy 7.5 GB on the volume; logical sizes would overstate the disk cost.
     struct Usage {
         let kv: Int
